@@ -27,6 +27,7 @@ module Dto =
           Strength: int
           Energy: int
           VisionRadius: int option
+          LastSeenPlayer: Position option
           MeleeWeapon: SaveWeapon
           RangedWeapon: SaveWeapon option
           Glyph: JsonElement
@@ -60,7 +61,7 @@ let private options =
 // Version 2 was the first format with the current world and per-actor weapon layout.
 let private oldestSupportedSaveVersion = 2
 let private optionalRangedWeaponVersion = 4
-let private saveVersion = 6
+let private saveVersion = 7
 let private saveFileName = "savegame.json"
 
 let private monsterTemplatesByName =
@@ -136,6 +137,7 @@ let private actorToSave (actor: Actor) : Dto.SaveActor =
       Strength = actor.Strength
       Energy = actor.Energy
       VisionRadius = Some actor.VisionRadius
+      LastSeenPlayer = actor.LastSeenPlayer
       MeleeWeapon = weaponToSave actor.MeleeWeapon
       RangedWeapon = Option.map weaponToSave actor.RangedWeapon
       Glyph = glyphToSave actor.Glyph
@@ -153,6 +155,7 @@ let private actorFromSave defaultVisionRadius (actor: Dto.SaveActor) : Actor =
       Strength = actor.Strength
       Energy = actor.Energy
       VisionRadius = defaultArg actor.VisionRadius defaultVisionRadius
+      LastSeenPlayer = actor.LastSeenPlayer
       MeleeWeapon = weaponFromSave actor.MeleeWeapon
       RangedWeapon = Option.map weaponFromSave actor.RangedWeapon
       Glyph = glyphFromSave actor.Glyph

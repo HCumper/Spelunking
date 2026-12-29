@@ -4,7 +4,7 @@
     "Up", "Down", "Left", "Right",
     "w", "a", "s", "d", "l", "f", "i", "t", "q",
     "F5", "F9", " ", "Escape", "Enter", "Backspace",
-    "Home", "PageUp", "End", "PageDown"
+    "Home", "PageUp", "End", "PageDown", "Clear"
   ]);
 
   const movementKeys = new Set([
@@ -71,7 +71,9 @@
     const key = event.key;
     const normalized = key && key.length === 1 ? key.toLowerCase() : key;
     const isDigit = normalized >= "0" && normalized <= "9";
-    const isMovement = movementKeys.has(key) || movementKeys.has(normalized);
+    const isNumpadDigit = isDigit && event.code === "Numpad" + normalized;
+    const isMovement = movementKeys.has(key) || movementKeys.has(normalized)
+      || (isNumpadDigit && normalized !== "0" && normalized !== "5");
 
     if (!handledKeys.has(key) && !handledKeys.has(normalized) && !isDigit) {
       return;
@@ -83,7 +85,8 @@
     event.preventDefault();
 
     if (window.spelunk.keyboardReceiver) {
-      const keyToSend = (event.repeat && isMovement) ? "run:" + normalized : key;
+      const name = isNumpadDigit ? event.code : normalized;
+      const keyToSend = (event.repeat && isMovement) ? "run:" + name : name;
       window.spelunk.keyboardReceiver.invokeMethodAsync("HandleKeyDown", keyToSend)
         .catch(function (error) { console.error("spelunk key dispatch failed", error); });
     }

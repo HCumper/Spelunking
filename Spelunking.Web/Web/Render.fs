@@ -97,7 +97,7 @@ let private modalName modal =
     | TargetMode _ -> "Target"
     | InventoryMode -> "Inventory"
     | TimeShiftPrompt _ -> "Time"
-    | QuitConfirm -> "Quit?"
+    | QuitConfirm -> "New game?"
 
 let private overlayPanelView overlay =
     match overlay |> Option.bind (fun view -> view.Panel) with
@@ -128,7 +128,20 @@ let view model dispatch =
     let session = model.Session
     let state = session.State
     let camera = model.Camera
-    let overlay = overlayViewModel session
+    let overlay =
+        match session.Modal with
+        | QuitConfirm ->
+            Some
+                { Cursor = None
+                  Panel =
+                    Some
+                        { Style = CenterDialog
+                          Title = "NEW GAME?"
+                          Lines =
+                            [ "Press Enter to abandon this run and start another."
+                              "Press Esc to keep playing." ] } }
+        | _ -> overlayViewModel session
+
     let projectiles = projectilePositions model.Effects
     let playerHurt = playerWasHurt model.Effects
 
@@ -175,6 +188,7 @@ let view model dispatch =
                 span { "Wait: Space" }
                 span { "Save: F5" }
                 span { "Load: F9" }
+                span { "New game: Q" }
             }
         }
 
@@ -209,7 +223,7 @@ let view model dispatch =
             if state.Player.Hp <= 0 then
                 div {
                     attr.``class`` "game-over"
-                    span { "You died. Press F9 to load a save." }
+                    span { "You died. Press Q for a new game or F9 to load a save." }
                     button {
                         attr.``type`` "button"
                         on.click (fun _ -> dispatch NewGame)

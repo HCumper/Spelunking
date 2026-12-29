@@ -22,10 +22,6 @@
 
     <ItemGroup>
         <Compile Include="Tests.fs" />
-        <Content Include="..\Spelunking.Desktop\Appsettings.json">
-          <Link>Appsettings.json</Link>
-          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </Content>
     </ItemGroup>
 
 </Project>

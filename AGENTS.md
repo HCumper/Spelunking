@@ -61,6 +61,7 @@ This file is for coding agents working in this repo. Prefer small, coherent chan
   - Weapon definitions.
 
 Keep gameplay content in `Data/`. Keep app/runtime settings in `Appsettings.json`.
+All three files are embedded in `Spelunking.Core`; do not duplicate their values in code.
 
 ## Working Conventions
 
@@ -117,4 +118,4 @@ If you touch only docs, note that tests were not rerun.
 - The game uses `World` terminology, not `Depth` or `Level`, in player-facing language.
 - Entering the TARDIS generates the next world.
 - The time shifter rewinds from in-memory history, not from disk saves.
-- Running is `.` plus a numpad direction and stops on branches, blockers, world transition, or newly visible monsters.
+- Running is `.` plus a numpad direction and follows bends and stops on branches, blockers, world transition, or newly visible monsters.

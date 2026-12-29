@@ -47,10 +47,14 @@ let private positionsOnLine startPoint endPoint =
 
 let hasLineOfSight map startPoint endPoint =
     // Intermediate walls block vision, but the destination tile itself may still be seen.
-    positionsOnLine startPoint endPoint
-    |> List.skip 1
-    |> List.takeWhile (fun point -> point <> endPoint)
-    |> List.forall (fun point -> not (blocksSight (tileAt map point)))
+    let isClear fromPoint toPoint =
+        positionsOnLine fromPoint toPoint
+        |> List.skip 1
+        |> List.takeWhile (fun point -> point <> toPoint)
+        |> List.forall (fun point -> not (blocksSight (tileAt map point)))
+
+    // The traced line can differ by direction, so accept either one to keep sight mutual.
+    isClear startPoint endPoint || isClear endPoint startPoint
 
 let computeVisibility state =
     let radius = (uiSettings ()).SightRadius

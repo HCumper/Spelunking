@@ -35,6 +35,7 @@ let private actor id name x y hp maxHp speed strength energy glyph : Actor =
       Strength = strength
       Energy = energy
       VisionRadius = 12
+      LastSeenPlayer = None
       MeleeWeapon = weapon "Rusty knife" 1 10 None
       RangedWeapon = Some (weapon "Rusty raygun" 8 20 None)
       Glyph = int glyph
@@ -245,6 +246,13 @@ let ``the loader accepts an indented version 2 save with a character glyph`` () 
     history |> should be Empty
 
 [<Fact>]
+let ``embedded settings load without a file beside the application`` () =
+    File.Exists(Path.Combine(AppContext.BaseDirectory, "Appsettings.json")) |> should equal false
+    (uiSettings ()).SightRadius |> should equal 12
+    (dungeonConfig ()).MapWidth |> should equal 400
+    (windowSettings ()).TileFontPath |> should equal (Some "Fonts/WhoTiles.font")
+
+[<Fact>]
 let ``monster data loads numeric glyph codes`` () =
     let dalek = monsterTemplates () |> List.find (fun monster -> monster.Name = "Dalek")
 
@@ -302,7 +310,8 @@ let ``a full map and ten rewind snapshots round-trip with an unequipped monster`
             Monsters =
                 [ { actor 1 "Raston Warrior Robot" 2 1 40 40 500 40 0 'R' with
                       RangedWeapon = None
-                      VisionRadius = 39 } ] }
+                      VisionRadius = 39
+                      LastSeenPlayer = Some { X = 9; Y = 4 } } ] }
 
     game.Map.Tiles[199, 398] <- Wall
     game.Map.Tiles[199, 399] <- Tardis
@@ -388,7 +397,7 @@ let ``recordAction only stores turn-taking commands`` () =
 let ``run continues through a corridor until a branch appears`` () =
     let dungeon = map 5 5 Wall
 
-    [ (1, 2); (2, 2); (3, 2); (4, 2); (4, 1) ]
+    [ (1, 2); (2, 2); (3, 2); (4, 2); (4, 1); (4, 3) ]
     |> List.iter (fun (x, y) -> dungeon.Tiles[y, x] <- Floor)
 
     let startState =
@@ -400,13 +409,26 @@ let ``run continues through a corridor until a branch appears`` () =
     let transition = applyIntent inertServices (Run(1, 0)) startSession
     let nextSession = transition.NextSession.Value
 
-    nextSession.State.Player.Position |> should equal { X = 3; Y = 2 }
-    nextSession.State.TurnCount |> should equal 2
-    nextSession.History |> List.map (fun snapshot -> snapshot.TurnCount) |> should equal [ 1; 0 ]
+    nextSession.State.Player.Position |> should equal { X = 4; Y = 2 }
+    nextSession.State.TurnCount |> should equal 3
+    nextSession.History |> List.map (fun snapshot -> snapshot.TurnCount) |> should equal [ 2; 1; 0 ]
 
     let rewound = rewindSession 1 nextSession
-    rewound.State.Player.Position |> should equal { X = 2; Y = 2 }
-    rewound.State.TurnCount |> should equal 1
+    rewound.State.Player.Position |> should equal { X = 3; Y = 2 }
+    rewound.State.TurnCount |> should equal 2
+
+[<Fact>]
+let ``run follows corridor bends to the dead end`` () =
+    let dungeon = map 8 8 Wall
+
+    [ for x in 1 .. 5 do (x, 1)
+      for y in 2 .. 5 do (5, y)
+      (6, 5) ]
+    |> List.iter (fun (x, y) -> dungeon.Tiles[y, x] <- Floor)
+
+    let game = { state 8 8 with Map = dungeon }
+    let result = applyIntent inertServices (Run(1, 0)) (session game)
+    result.NextSession.Value.State.Player.Position |> should equal { X = 6; Y = 5 }
 
 [<Fact>]
 let ``run stops when a monster becomes visible`` () =
@@ -1122,6 +1144,66 @@ let ``a monster stays idle when a wall blocks its view of the player`` () =
     result.Notes |> should be Empty
 
 [<Fact>]
+let ``line of sight is the same in both directions`` () =
+    let dungeon = map 12 12 Floor
+    let random = Random 7
+    for _ in 1 .. 35 do
+        dungeon.Tiles[random.Next 12, random.Next 12] <- Wall
+
+    for a in 0 .. 143 do
+        for b in 0 .. 143 do
+            let first = { X = a % 12; Y = a / 12 }
+            let second = { X = b % 12; Y = b / 12 }
+            Assert.Equal(hasLineOfSight dungeon first second, hasLineOfSight dungeon second first)
+
+[<Fact>]
+let ``a monster that loses the player walks to the last seen tile and then stops`` () =
+    let dungeon = map 9 7 Wall
+    for x in 1 .. 5 do dungeon.Tiles[1, x] <- Floor
+    for y in 2 .. 5 do dungeon.Tiles[y, 5] <- Floor
+    let monster = { actor 1 "Yeti" 1 1 50 50 50 100 0 'Y' with RangedWeapon = None }
+    let game = { state 9 7 with Map = dungeon; Player = actor 0 "scavenger" 5 1 100 100 100 100 0 '@'; Monsters = [ monster ] }
+
+    // A speed 50 monster cannot act yet, but it still notices the player.
+    let spotted = (runMonsterTurnDetailed game).State
+    spotted.Monsters.Head.Position |> should equal monster.Position
+    spotted.Monsters.Head.LastSeenPlayer |> should equal (Some { X = 5; Y = 1 })
+
+    // Reduce the sight radius so the monster never regains sight on the way.
+    let hidden =
+        { spotted with
+            Player = { spotted.Player with Position = { X = 5; Y = 5 } }
+            Monsters = [ { spotted.Monsters.Head with VisionRadius = 2 } ] }
+
+    let settled = [ 1 .. 12 ] |> List.fold (fun current _ -> (runMonsterTurnDetailed current).State) hidden
+    settled.Monsters.Head.Position |> should equal { X = 5; Y = 1 }
+    settled.Monsters.Head.LastSeenPlayer |> should equal None
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``bumping a wall or firing an empty weapon does not use a turn`` firing =
+    let game = state 5 5
+    game.Map.Tiles[1, 0] <- Wall
+    let game = { game with Player = { game.Player with RangedWeapon = Some (weapon "Revolver" 4 10 (Some 0)) } }
+    let command = if firing then FireAt { X = 3; Y = 1 } else Move(-1, 0)
+
+    let result = applyIntent inertServices (Act command) (session game)
+    let next = result.NextSession.Value
+    next.State.TurnCount |> should equal 0
+    next.History |> should be Empty
+    next.State.Messages.Head |> should equal (if firing then "Revolver is out of ammo." else "You bump into rough stone.")
+
+[<Fact>]
+let ``inventory lists the equipped weapons and remaining ammo`` () =
+    let game = state 3 3
+    let player = game.Player |> withWeapons (weapon "Lirpa" 1 30 None) (weapon "Revolver" 4 10 (Some 7))
+    let overlay = overlayViewModel { session { game with Player = player } with Modal = InventoryMode }
+    let lines = overlay.Value.Panel.Value.Lines
+    lines |> should contain "Melee: Lirpa (damage 30)"
+    lines |> should contain "Ranged: Revolver (damage 10, range 4, ammo 7)"
+
+[<Fact>]
 let ``a monster moves toward a visible player off its firing axes`` () =
     let monster =
         { actor 1 "Dalek" 1 1 50 50 100 100 0 'D' with
@@ -1130,7 +1212,7 @@ let ``a monster moves toward a visible player off its firing axes`` () =
     let game = { state 9 7 with Player = actor 0 "scavenger" 5 3 100 100 100 100 0 '@'; Monsters = [ monster ] }
     let result = runMonsterTurnDetailed game
 
-    result.State.Monsters |> should equal [ { monster with Position = { X = 2; Y = 2 } } ]
+    result.State.Monsters |> should equal [ { monster with Position = { X = 2; Y = 2 }; LastSeenPlayer = Some { X = 5; Y = 3 } } ]
     result.ProjectilePaths |> should be Empty
     result.State.Player.Hp |> should equal 100
 

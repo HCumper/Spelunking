@@ -102,18 +102,20 @@ let private showEffects playSound events model =
 
     nextModel, Cmd.batch [ clear; play ]
 
+let private startNewGame seed model =
+    let session = initialSession seed
+
+    { model with
+        Session = session
+        Camera = adjustCamera model.ViewportColumns model.ViewportRows { X = 0; Y = 0 } session
+        Effects = []
+        EffectId = model.EffectId + 1
+        HeldMovementBlocked = false }
+
 let update seed playSound message model =
     match message with
     | NewGame when model.Session.State.Player.Hp <= 0 ->
-        let session = initialSession seed
-
-        { model with
-            Session = session
-            Camera = adjustCamera model.ViewportColumns model.ViewportRows { X = 0; Y = 0 } session
-            Effects = []
-            EffectId = model.EffectId + 1
-            HeldMovementBlocked = false },
-        Cmd.none
+        startNewGame seed model, Cmd.none
     | NewGame ->
         model, Cmd.none
     | ResizeViewport (columns, rows) ->
@@ -138,7 +140,7 @@ let update seed playSound message model =
     | KeyDown key ->
         let isRun = key.StartsWith("run:")
         let actualKey = if isRun then key[4..] else key
-        let baseIntent = Spelunking.Web.Input.intentFromKey actualKey
+        let baseIntent = Spelunking.Web.Input.intentFromKey model.Session.Modal actualKey
 
         let intent =
             match isRun, model.Session.Modal, baseIntent with
@@ -147,16 +149,12 @@ let update seed playSound message model =
 
         let transition = applyIntent services intent model.Session
 
-        let session =
-            match transition.NextSession with
-            | Some session -> session
-            | None ->
-                { model.Session with
-                    State = Spelunk.Messages.addMessage "The browser session is still open." model.Session.State
-                    Modal = NoModal }
-
-        { model with
-            Session = session
-            Camera = adjustCamera model.ViewportColumns model.ViewportRows model.Camera session
-            HeldMovementBlocked = interruptsHeldMovement model.Session session transition.Events }
-        |> showEffects playSound transition.Events
+        match transition.NextSession with
+        // A browser tab has nothing to quit to, so leaving a run starts another one.
+        | None -> startNewGame seed model, Cmd.none
+        | Some session ->
+            { model with
+                Session = session
+                Camera = adjustCamera model.ViewportColumns model.ViewportRows model.Camera session
+                HeldMovementBlocked = interruptsHeldMovement model.Session session transition.Events }
+            |> showEffects playSound transition.Events

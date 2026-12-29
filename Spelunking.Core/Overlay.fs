@@ -54,12 +54,18 @@ let private describePoint point state =
             | Floor -> "Open floor."
             | Tardis -> "The TARDIS. Entering it will carry you onward."
 
-let private inventoryLines () =
-    [ "a) Rusty raygun"
-      "b) 2 ration packs"
-      "c) Frayed field notebook"
+let private inventoryLines (player: Actor) =
+    let ranged =
+        match player.RangedWeapon with
+        | None -> "Ranged: none"
+        | Some weapon ->
+            let ammo = weapon.Ammo |> Option.map string |> Option.defaultValue "unlimited"
+            sprintf "Ranged: %s (damage %d, range %d, ammo %s)" weapon.Name weapon.Damage weapon.Range ammo
+
+    [ sprintf "Melee: %s (damage %d)" player.MeleeWeapon.Name player.MeleeWeapon.Damage
+      ranged
       ""
-      "Inventory is UI-only here. Esc closes." ]
+      "Esc closes." ]
 
 let overlayViewModel session =
     let width = session.State.Map.Width
@@ -116,7 +122,7 @@ let overlayViewModel session =
                 Some
                     { Style = CenterDialog
                       Title = "INVENTORY"
-                      Lines = inventoryLines () } }
+                      Lines = inventoryLines session.State.Player } }
     | TimeShiftPrompt turnsText ->
         Some
             { Cursor = None

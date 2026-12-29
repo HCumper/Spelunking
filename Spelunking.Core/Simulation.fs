@@ -58,28 +58,6 @@ let private chebyshevDistance a b =
 let isInWeaponRange origin target weapon =
     chebyshevDistance origin target <= weapon.Range
 
-let private lineBetween startPoint endPoint =
-    let dx = abs (endPoint.X - startPoint.X)
-    let dy = abs (endPoint.Y - startPoint.Y)
-    let sx = if startPoint.X < endPoint.X then 1 elif startPoint.X > endPoint.X then -1 else 0
-    let sy = if startPoint.Y < endPoint.Y then 1 elif startPoint.Y > endPoint.Y then -1 else 0
-
-    let rec loop x y err points =
-        let nextPoints = { X = x; Y = y } :: points
-
-        if x = endPoint.X && y = endPoint.Y then
-            List.rev nextPoints
-        else
-            let e2 = err * 2
-            let nextX, nextErr =
-                if e2 > -dy then x + sx, err - dy else x, err
-            let nextY, finalErr =
-                if e2 < dx then y + sy, nextErr + dx else y, nextErr
-
-            loop nextX nextY finalErr nextPoints
-
-    loop startPoint.X startPoint.Y (dx - dy) []
-
 let private updateMonsterInState monster state =
     { state with
         Monsters =
@@ -298,7 +276,9 @@ let private tryPlayerFireAt target state =
         let nextState, message, projectilePath, sound = tryFire state.Player.Id "You" origin weapon target state
         let text = if message.StartsWith("You's ") then message.Replace("You's ", "Your ") else message
 
-        takeTurn (addMessage text nextState) (Option.toList projectilePath) (Option.toList sound)
+        match projectilePath with
+        | Some path -> takeTurn (addMessage text nextState) [ path ] (Option.toList sound)
+        | None -> addMessage text nextState |> withoutTurn
 
 let private tryMonsterFireAt monster weapon target state =
     let nextState, message, projectilePath, _ =
@@ -320,30 +300,60 @@ let private canUseRangedWeapon weapon origin target =
     | Some ammo -> ammo > 0
     | None -> true
 
+let private canSeePlayer state (monster: Actor) =
+    let playerPos = state.Player.Position
+    let dx = int64 (playerPos.X - monster.Position.X)
+    let dy = int64 (playerPos.Y - monster.Position.Y)
+    let radius = int64 (max 0 monster.VisionRadius)
+
+    dx * dx + dy * dy <= radius * radius && hasLineOfSight state.Map monster.Position playerPos
+
+let private rememberPlayer state monster =
+    if canSeePlayer state monster then
+        { monster with LastSeenPlayer = Some state.Player.Position }
+    else
+        monster
+
+let private stepToward target state (monster: Actor) =
+    let stepX = compare target.X monster.Position.X
+    let stepY = compare target.Y monster.Position.Y
+
+    let movementOptions =
+        match stepX, stepY with
+        | 0, 0 -> []
+        | 0, _
+        | _, 0 -> [ stepX, stepY ]
+        | _ -> [ stepX, stepY; stepX, 0; 0, stepY ]
+
+    let otherMonsters = state.Monsters |> List.filter (fun current -> current.Id <> monster.Id)
+
+    movementOptions
+    |> List.tryPick (fun (candidateX, candidateY) ->
+        match tryMoveActor state.Map otherMonsters monster candidateX candidateY with
+        | Ok moved -> Some moved
+        | Error _ -> None)
+    |> Option.map (fun moved -> updateMonsterInState moved state)
+    |> Option.defaultValue state
+
 let private updateMonster state monster =
     let playerPos = state.Player.Position
     let dx = playerPos.X - monster.Position.X
     let dy = playerPos.Y - monster.Position.Y
-    let radius = int64 (max 0 monster.VisionRadius)
-    let distanceSquared = int64 dx * int64 dx + int64 dy * int64 dy
     let firingLine = dx = 0 || dy = 0 || abs dx = abs dy
 
     let stepX, stepY =
         compare dx 0, compare dy 0
 
-    let movementOptions =
-        match stepX, stepY with
-        | 0, 0 -> []
-        | 0, _ -> [ stepX, stepY ]
-        | _, 0 -> [ stepX, stepY ]
-        | _ -> [ stepX, stepY; stepX, 0; 0, stepY ]
-
     let destination =
         { X = monster.Position.X + stepX
           Y = monster.Position.Y + stepY }
 
-    if distanceSquared > radius * radius || not (hasLineOfSight state.Map monster.Position playerPos) then
-        state, None, []
+    if not (canSeePlayer state monster) then
+        match monster.LastSeenPlayer with
+        | Some lastSeen when lastSeen = monster.Position ->
+            updateMonsterInState { monster with LastSeenPlayer = None } state, None, []
+        | Some lastSeen -> stepToward lastSeen state monster, None, []
+        | None -> state, None, []
     elif destination = playerPos then
         let wounded = attackWithWeapon monster.MeleeWeapon state.Player
 
@@ -356,21 +366,7 @@ let private updateMonster state monster =
         match monster.RangedWeapon with
         | Some weapon when firingLine && canUseRangedWeapon weapon monster.Position playerPos ->
             tryMonsterFireAt monster weapon playerPos state
-        | _ ->
-            let otherMonsters = state.Monsters |> List.filter (fun current -> current.Id <> monster.Id)
-            let movedMonster =
-                movementOptions
-                |> List.tryPick (fun (candidateX, candidateY) ->
-                    match tryMoveActor state.Map otherMonsters monster candidateX candidateY with
-                    | Ok moved -> Some moved
-                    | Error _ -> None)
-
-            match movedMonster with
-            | Some moved ->
-                let monsters = moved :: otherMonsters |> List.sortBy (fun actor -> actor.Id)
-                { state with Monsters = monsters }, None, []
-            | None ->
-                state, None, []
+        | _ -> stepToward playerPos state monster, None, []
 
 let private runMonsterActions state monster =
     let rec loop currentState currentMonster notes projectilePaths =
@@ -378,7 +374,10 @@ let private runMonsterActions state monster =
             currentState, currentMonster, notes, projectilePaths
         else
             // Monsters spend energy in 100-point chunks, so speed below or above 100 acts less or more often than the player.
-            let actingMonster = { currentMonster with Energy = currentMonster.Energy - actionThreshold }
+            let actingMonster =
+                { currentMonster with Energy = currentMonster.Energy - actionThreshold }
+                |> rememberPlayer currentState
+
             let monsterState =
                 { currentState with
                     Monsters =
@@ -403,7 +402,11 @@ let private runMonsterActions state monster =
             | Some aliveMonster -> loop nextState aliveMonster nextNotes nextProjectilePaths
             | None -> nextState, actingMonster, nextNotes, nextProjectilePaths
 
-    let chargedMonster = { monster with Energy = monster.Energy + max 0 monster.Speed }
+    // Slow monsters notice the player even on turns when they cannot act.
+    let chargedMonster =
+        { monster with Energy = monster.Energy + max 0 monster.Speed }
+        |> rememberPlayer state
+
     let chargedState =
         { state with
             Monsters =
@@ -481,7 +484,7 @@ let updateDetailed command state =
             | Ok movedPlayer ->
                 takeTurn { state with Player = movedPlayer } [] []
             | Error message ->
-                takeTurn (addMessage message state) [] [ TargetReject ]
+                { withoutTurn (addMessage message state) with Sounds = [ TargetReject ] }
 
 let update command state =
     (updateDetailed command state).State

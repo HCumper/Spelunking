@@ -145,25 +145,32 @@ let private neighborDirections =
       (-1, 0);           (1, 0)
       (-1, 1);  (0, 1);  (1, 1) ]
 
-let private canStepTo state point =
+let private isOpenGround state point =
     point.X >= 0
     && point.X < state.Map.Width
     && point.Y >= 0
     && point.Y < state.Map.Height
     && Simulation.isWalkable (Simulation.tileAt state.Map point)
+
+let private canStepTo state point =
+    isOpenGround state point
     && not (state.Monsters |> List.exists (fun monster -> monster.Position = point))
 
 let private followRunDirection state previousPosition currentPosition =
-    neighborDirections
-    |> List.choose (fun (dx, dy) ->
-        let candidate =
-            { X = currentPosition.X + dx
-              Y = currentPosition.Y + dy }
+    let neighbor dx dy =
+        { X = currentPosition.X + dx
+          Y = currentPosition.Y + dy }
 
-        if candidate = previousPosition || not (canStepTo state candidate) then
-            None
-        else
-            Some(dx, dy))
+    // A diagonal tile beside an open straight step belongs to that same passage, so a bend is not a branch.
+    let isSeparateExit dx dy =
+        dx = 0
+        || dy = 0
+        || not (isOpenGround state (neighbor dx 0) || isOpenGround state (neighbor 0 dy))
+
+    neighborDirections
+    |> List.filter (fun (dx, dy) ->
+        let candidate = neighbor dx dy
+        candidate <> previousPosition && isOpenGround state candidate && isSeparateExit dx dy)
     |> function
         | [ nextDirection ] -> Some nextDirection
         | _ -> None

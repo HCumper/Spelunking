@@ -42,6 +42,7 @@ type Actor =
       Strength: int
       Energy: int
       VisionRadius: int
+      LastSeenPlayer: Position option
       MeleeWeapon: Weapon
       RangedWeapon: Weapon option
       Glyph: int

@@ -26,6 +26,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <EmbeddedResource Include="..\Spelunking.Desktop\Appsettings.json" LogicalName="Spelunking.Appsettings.json" />
         <EmbeddedResource Include="..\Spelunking.Desktop\Data\Monsters.csv" LogicalName="Spelunking.Data.Monsters.csv" />
         <EmbeddedResource Include="..\Spelunking.Desktop\Data\Weapons.csv" LogicalName="Spelunking.Data.Weapons.csv" />
     </ItemGroup>

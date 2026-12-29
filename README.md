@@ -32,7 +32,8 @@ Doctor Who-themed dungeon crawler built in F# with SadConsole, with the game log
 - `T`: time shifter
 - `F5`: save
 - `F9`: load
-- `Q`: quit
+- `Q`: quit on the desktop, or start a new game in the browser
+- Run: hold `.` and press a numpad direction on the desktop, or hold a movement key in the browser
 
 On Windows, desktop saves are stored at `%LOCALAPPDATA%\Spelunking\savegame.json`. `F9` checks the old `Data/savegame.json` beside the application when the per-user save is absent. The web version saves in the browser's local storage.
 
@@ -44,9 +45,10 @@ The sidebar shows the run seed. Add `?seed=42` to the web URL, or start the desk
 
 - Movement is grid-based. The player can move in 8 directions.
 - Moving into a monster performs a melee attack instead of movement.
-- Monsters move in eight directions. They pursue the player within their configured sight radius and with a clear line of sight. Ranged monsters fire along the eight grid directions when aligned with the player.
+- Monsters move in eight directions. They pursue the player within their configured sight radius and with a clear line of sight. A monster that loses sight of the player walks to where it last saw them, then stops. Ranged monsters fire along the eight grid directions when aligned with the player.
 - Look mode is directional. Choose a direction and it reports the first visible non-floor thing on that line. If nothing is visible, it reports that.
 - In target mode, choose a direction to fire the equipped ranged weapon. Shots require a direction and a target point within range.
+- Bumping a wall or firing an empty weapon does not use a turn.
 - Vision is limited by line of sight and the configured sight radius. Walls block sight. Previously seen tiles remain explored.
 - Living players recover up to `10 HP` every `20` turns. After the final death, `F9` loads a saved game. In the browser, **New Game** starts a new run.
 - Killing a monster heals the player for half of that monster's `MaxHp`, rounded up.
@@ -82,7 +84,7 @@ The sidebar shows the run seed. Add `?seed=42` to the web URL, or start the desk
 - Weapons: [`Spelunking.Desktop/Data/Weapons.csv`](Spelunking.Desktop/Data/Weapons.csv)
 - Architecture diagram: [`ARCHITECTURE.md`](ARCHITECTURE.md)
 
-The monster and weapon CSVs are the defaults embedded in `Spelunking.Core`, including for the web build. Desktop installations can load overrides from the `Data` folder beside the application.
+`Appsettings.json` and the monster and weapon CSVs are embedded in `Spelunking.Core`, which is where the web build reads them. On the desktop, the copies beside the application (`Appsettings.json` and the `Data` folder) take precedence.
 
 `Monsters.csv` uses `GlyphCode` for each monster's SadConsole font glyph index. ASCII-compatible values such as `68` still render as familiar letters like `D`, while custom font sheets can use non-ASCII glyph cells.
 

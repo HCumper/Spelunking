@@ -24,9 +24,6 @@ type UiSettings =
       PanelGap: int
       SightRadius: int }
 
-type CombatSettings =
-    { TargetRange: int }
-
 type SpawnSettings =
     { MonsterRoomDensity: float
       MaxMonsters: int }
@@ -73,55 +70,27 @@ type WeaponTemplate =
 type AppSettings =
     { Dungeon: DungeonSettings
       Ui: UiSettings
-      Combat: CombatSettings
       Spawn: SpawnSettings
       Speech: SpeechSettings
       Window: WindowSettings }
 
-let private defaultSettings =
-    { Dungeon =
-        { MapWidth = 400
-          MapHeight = 200
-          RoomAttempts = 150
-          MinRoomWidth = 4
-          MaxRoomWidth = 24
-          MinRoomHeight = 3
-          MaxRoomHeight = 20
-          MaxOverlappingRooms = 10 }
-      Ui =
-        { StatsWidth = 16
-          GapRows = 1
-          LogRows = 4
-          CameraMargin = 10
-          PanelGap = 2
-          SightRadius = 12 }
-      Combat = { TargetRange = 8 }
-      Spawn = { MonsterRoomDensity = 2.0; MaxMonsters = 1200 }
-      Speech = { Enabled = true; Rate = 0; Volume = 100 }
-      Window =
-        { Fullscreen = true
-          BorderlessWindowedFullscreen = true
-          FontPath = None
-          TileFontPath = Some "Fonts/WhoTiles.font"
-          TextFontSize = Some "Two"
-          TileFontSize = Some "Three"
-          DefaultFontSize = "Two" } }
+// A file beside the application overrides the copy embedded in this assembly.
+let private readDataFile (relativePath: string) (resourceName: string) =
+    let path = Path.Combine(AppContext.BaseDirectory, relativePath)
+
+    if File.Exists path then
+        File.ReadAllText path
+    else
+        use stream = typeof<MonsterTemplate>.Assembly.GetManifestResourceStream(resourceName)
+        if isNull stream then
+            invalidOp $"Missing embedded data file: {resourceName}"
+
+        use reader = new StreamReader(stream)
+        reader.ReadToEnd()
 
 let private readTable fileName =
-    let path = Path.Combine(AppContext.BaseDirectory, "Data", fileName)
-    let lines =
-        if File.Exists path then
-            File.ReadAllLines path |> Array.toList
-        else
-            let resourceName = "Spelunking.Data." + fileName
-            use stream = typeof<MonsterTemplate>.Assembly.GetManifestResourceStream(resourceName)
-            if isNull stream then
-                invalidOp $"Missing embedded gameplay table: {resourceName}"
-
-            use reader = new StreamReader(stream)
-            [ while not reader.EndOfStream do yield reader.ReadLine() ]
-
-    lines
+    (readDataFile (Path.Combine("Data", fileName)) $"Spelunking.Data.{fileName}").Split('\n')
+    |> Array.toList
     |> List.map (fun line -> line.Trim())
     |> List.filter (fun line -> line <> "" && not (line.StartsWith("#")))
 
@@ -131,18 +100,13 @@ let private options =
     settings
 
 let private loadSettings () : AppSettings =
-    let path = Path.Combine(AppContext.BaseDirectory, "appsettings.json")
+    let json = readDataFile "Appsettings.json" "Spelunking.Appsettings.json"
+    let loaded: AppSettings = JsonSerializer.Deserialize<AppSettings>(json, options)
 
-    if not (File.Exists path) then
-        defaultSettings
-    else
-        let json = File.ReadAllText path
-        let loaded: AppSettings = JsonSerializer.Deserialize<AppSettings>(json, options)
+    if obj.ReferenceEquals(loaded, null) then
+        invalidOp "Appsettings.json must contain a JSON object."
 
-        if obj.ReferenceEquals(loaded, null) then
-            invalidOp $"Invalid configuration file: {path}"
-        else
-            loaded
+    loaded
 
 let private loadedSettings : Lazy<AppSettings> = lazy (loadSettings ())
 
@@ -199,7 +163,6 @@ let private parseMonsterCsvLine (line: string) : MonsterTemplate =
       SpeechCue = parseOptionalString columns[16] }
 
 let private loadMonsters () : MonsterTemplate list =
-    let path = Path.Combine(AppContext.BaseDirectory, "Data", "Monsters.csv")
     let lines = readTable "Monsters.csv"
 
     match lines with
@@ -239,7 +202,6 @@ let private parseWeaponCsvLine (line: string) : WeaponTemplate =
       Ammo = parseAmmo columns[3] }
 
 let private loadWeapons () : WeaponTemplate list =
-    let path = Path.Combine(AppContext.BaseDirectory, "Data", "Weapons.csv")
     let lines = readTable "Weapons.csv"
 
     match lines with
@@ -287,18 +249,12 @@ let private resolveConfiguredPath (path: string option) : string option =
             else
                 Some(Path.Combine(AppContext.BaseDirectory, trimmed)))
 
-let defaultFontPath () : string option =
-    None
-
 let tileFontPath () : string option =
     let window = windowSettings ()
 
     match resolveConfiguredPath window.TileFontPath with
     | Some path -> Some path
     | None -> resolveConfiguredPath window.FontPath
-
-let combatSettings () : CombatSettings =
-    (appSettings ()).Combat
 
 let spawnSettings () : SpawnSettings =
     (appSettings ()).Spawn

@@ -20,9 +20,6 @@ let private weaponFromTemplate (template: WeaponTemplate) =
       Damage = template.Damage
       Ammo = template.Ammo }
 
-let createMap () =
-    createDungeon Random.Shared |> fst
-
 let private advanceTurn state =
     let nextTurnCount = state.TurnCount + 1
 
@@ -82,6 +79,7 @@ let monsterFromTemplate id position (template: MonsterTemplate) : Actor =
       Strength = template.Strength
       Energy = 0
       VisionRadius = template.VisionRadius
+      LastSeenPlayer = None
       MeleeWeapon = meleeWeapon
       RangedWeapon = rangedWeapon
       Glyph = template.Glyph
@@ -164,6 +162,7 @@ let initialStateWithSeed runSeed =
           Strength = 100
           Energy = 0
           VisionRadius = (uiSettings ()).SightRadius
+          LastSeenPlayer = None
           MeleeWeapon = startingMeleeWeapon
           RangedWeapon = Some startingRangedWeapon
           Glyph = playerGlyphForIncarnation 0
@@ -180,7 +179,7 @@ let initialStateWithSeed runSeed =
 
     { initial with
         Messages =
-            "Move with WASD or arrow keys. Press Space to wait. Press Q to quit."
+            "Move with WASD or arrow keys. Press Space to wait."
             :: initial.Messages }
 
 let initialState () =
