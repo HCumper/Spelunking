@@ -45,7 +45,7 @@ let private positionsOnLine startPoint endPoint =
 
     walk startPoint.X startPoint.Y (dx - dy) []
 
-let private hasLineOfSight map startPoint endPoint =
+let hasLineOfSight map startPoint endPoint =
     // Intermediate walls block vision, but the destination tile itself may still be seen.
     positionsOnLine startPoint endPoint
     |> List.skip 1

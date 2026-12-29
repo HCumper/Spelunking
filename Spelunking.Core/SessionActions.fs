@@ -34,17 +34,7 @@ let private outputEvents previousSession nextSession =
         else
             []
 
-    combine previousSession.State.Messages nextSession.State.Messages openedModal closedModal
-    @ transitionEvents
-
-let private targetInRange target state =
-    let dx = target.X - state.Player.Position.X
-    let dy = target.Y - state.Player.Position.Y
-    max (abs dx) (abs dy) <= state.Player.RangedWeapon.Range
-
-let private moveCursor mapWidth mapHeight dx dy cursor =
-    { X = max 0 (min (mapWidth - 1) (cursor.X + dx))
-      Y = max 0 (min (mapHeight - 1) (cursor.Y + dy)) }
+    modalEvents openedModal closedModal @ transitionEvents
 
 let private directionalTarget dx dy state =
     let rec advance point stepsRemaining =
@@ -66,7 +56,8 @@ let private directionalTarget dx dy state =
             else
                 advance nextPoint (stepsRemaining - 1)
 
-    advance state.Player.Position state.Player.RangedWeapon.Range
+    let range = state.Player.RangedWeapon |> Option.map (fun weapon -> weapon.Range) |> Option.defaultValue 0
+    advance state.Player.Position range
 
 let private monsterAt point state =
     state.Monsters |> List.tryFind (fun monster -> monster.Position = point)
@@ -135,11 +126,19 @@ let private nextVisibleInterestingTileBeyondCursor cursor state =
 
         walk cursor
 
-let private applyAction command session =
-    let withHistory = SessionHistory.recordAction command session
-    let result = updateDetailed command withHistory.State
+let private applyAction command (session: Session) =
+    let result = updateDetailed command session.State
+    let withHistory =
+        if result.State.TurnCount <> session.State.TurnCount || result.State.World <> session.State.World then
+            SessionHistory.recordAction command session
+        else
+            session
 
-    { withHistory with State = result.State }, result.ProjectilePaths
+    let events =
+        [ yield! result.Sounds |> List.map PlaySound
+          yield! result.ProjectilePaths |> List.map AnimateProjectile ]
+
+    { withHistory with State = result.State }, events
 
 let private neighborDirections =
     [ (-1, -1); (0, -1); (1, -1)
@@ -183,26 +182,34 @@ let private newlyVisibleMonsterSeen previousState nextState =
     |> Set.exists (fun monsterId -> not (Set.contains monsterId previouslyVisible))
 
 let private applyRun dx dy (session: Session) =
-    let rec loop (currentSession: Session) currentDx currentDy : Session =
-        let nextPosition =
-            { X = currentSession.State.Player.Position.X + currentDx
-              Y = currentSession.State.Player.Position.Y + currentDy }
+    let rec moveLoop (currentSession: Session) visited events currentDx currentDy =
+        let position = currentSession.State.Player.Position
+        let nextPosition = { X = position.X + currentDx; Y = position.Y + currentDy }
 
-        if not (canStepTo currentSession.State nextPosition) then
-            currentSession
+        if currentSession.State.Player.Hp <= 0
+           || Set.contains nextPosition visited
+           || not (canStepTo currentSession.State nextPosition) then
+            currentSession, List.rev events
         else
-            let history = SessionHistory.pushHistory currentSession.State currentSession.History
-            let nextState = update (Move(currentDx, currentDy)) currentSession.State
-            let nextSession = { currentSession with State = nextState; History = history }
+            let nextSession, stepEvents = applyAction (Move(currentDx, currentDy)) currentSession
+            let nextState = nextSession.State
+            let nextEvents = List.rev stepEvents @ events
 
-            if nextState.World <> currentSession.State.World || newlyVisibleMonsterSeen currentSession.State nextState then
-                nextSession
+            if nextState.World <> currentSession.State.World then
+                // Projectile coordinates belong to the world the player just left.
+                let carriedEvents =
+                    nextEvents |> List.rev |> List.filter (function AnimateProjectile _ -> false | _ -> true)
+
+                nextSession, carriedEvents
+            elif newlyVisibleMonsterSeen currentSession.State nextState then
+                nextSession, List.rev nextEvents
             else
-                match followRunDirection nextState currentSession.State.Player.Position nextState.Player.Position with
-                | Some (nextDx, nextDy) -> loop nextSession nextDx nextDy
-                | None -> nextSession
+                match followRunDirection nextState position nextState.Player.Position with
+                | Some (nextDx, nextDy) ->
+                    moveLoop nextSession (Set.add nextPosition visited) nextEvents nextDx nextDy
+                | None -> nextSession, List.rev nextEvents
 
-    loop session dx dy
+    moveLoop session (Set.singleton session.State.Player.Position) [] dx dy
 
 let private saveCurrentSession services (session: Session) =
     try
@@ -232,17 +239,16 @@ let private loadSavedSession services (session: Session) =
             State = addMessage $"Load failed: {ex.Message}" session.State
             Modal = NoModal }
 
-let applyIntent services intent session : Transition =
-    match intent with
-    | Ignore -> { NextSession = Some session; Events = [] }
-    | _ ->
-        let mapWidth = session.State.Map.Width
-        let mapHeight = session.State.Map.Height
+let applyIntent services intent (session: Session) : Transition =
+    let gameOver = session.State.Player.Hp <= 0
 
-        let nextSession, projectilePaths =
+    match intent with
+    | Quit when gameOver -> { NextSession = None; Events = [] }
+    | Ignore -> { NextSession = Some session; Events = [] }
+    | _ when gameOver && intent <> LoadGame -> { NextSession = Some session; Events = [] }
+    | _ ->
+        let nextSession, actionEvents =
             match session.Modal, intent with
-            | NoModal, Quit when session.State.Player.Hp <= 0 ->
-                session, []
             | NoModal, Quit ->
                 { session with Modal = QuitConfirm }, []
             | QuitConfirm, Confirm ->
@@ -253,12 +259,12 @@ let applyIntent services intent session : Transition =
             | NoModal, Act command ->
                 applyAction command session
             | NoModal, Run (dx, dy) ->
-                applyRun dx dy session, []
+                applyRun dx dy session
             | NoModal, UseTimeShifter ->
                 { session with Modal = TimeShiftPrompt "" }, []
             | NoModal, SaveGame ->
                 saveCurrentSession services session, []
-            | NoModal, LoadGame ->
+            | modal, LoadGame when modal = NoModal || gameOver ->
                 loadSavedSession services session, []
             | NoModal, OpenLook ->
                 { session with Modal = LookMode session.State.Player.Position }, []
@@ -287,24 +293,11 @@ let applyIntent services intent session : Transition =
                 { session with Modal = NoModal }, []
             | TargetMode _, MoveCursor (dx, dy) when dx <> 0 || dy <> 0 ->
                 let target = directionalTarget dx dy session.State
-                let updatedSession, projectilePaths = applyAction (FireAt target) session
-                { updatedSession with Modal = NoModal }, projectilePaths
-            | TargetMode cursor, MoveCursor (dx, dy) ->
-                { session with Modal = TargetMode(moveCursor mapWidth mapHeight dx dy cursor) }, []
+                let updatedSession, events = applyAction (FireAt target) session
+                { updatedSession with Modal = NoModal }, events
             | TargetMode cursor, Confirm ->
-                let updatedSession =
-                    if targetInRange cursor session.State then
-                        applyAction (FireAt cursor) session
-                    else
-                        { session with
-                            State =
-                                addMessage
-                                    (sprintf "%s cannot reach that far." session.State.Player.RangedWeapon.Name)
-                                    session.State },
-                        []
-
-                let updatedSession, projectilePaths = updatedSession
-                { updatedSession with Modal = NoModal }, projectilePaths
+                let updatedSession, events = applyAction (FireAt cursor) session
+                { updatedSession with Modal = NoModal }, events
             | TargetMode _, Cancel ->
                 { session with Modal = NoModal }, []
             | InventoryMode, Confirm
@@ -326,7 +319,7 @@ let applyIntent services intent session : Transition =
             | TimeShiftPrompt turnsText, Confirm ->
                 match Int32.TryParse turnsText with
                 | true, turns when turns >= 1 && turns <= 10 ->
-                    SessionHistory.rewindSession turns session, [] 
+                    SessionHistory.rewindSession turns session, []
                 | _ ->
                     { session with
                         State = addMessage "Enter a turn count from 1 to 10." session.State
@@ -339,7 +332,6 @@ let applyIntent services intent session : Transition =
 
         let nextSessionOption =
             match session.Modal, intent with
-            | NoModal, Quit when session.State.Player.Hp <= 0 -> None
             | QuitConfirm, Confirm -> None
             | _ -> Some nextSession
 
@@ -347,6 +339,5 @@ let applyIntent services intent session : Transition =
           Events =
             match nextSessionOption with
             | Some resolved ->
-                outputEvents session resolved
-                @ (projectilePaths |> List.map AnimateProjectile)
+                outputEvents session resolved @ actionEvents
             | None -> [] }

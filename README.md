@@ -34,15 +34,17 @@ Doctor Who-themed dungeon crawler built in F# with SadConsole, with the game log
 - `F9`: load
 - `Q`: quit
 
+On Windows, desktop saves are stored at `%LOCALAPPDATA%\Spelunking\savegame.json`. `F9` checks the old `Data/savegame.json` beside the application when the per-user save is absent. The web version saves in the browser's local storage.
+
 ## Rules Summary
 
 - Movement is grid-based. The player can move in 8 directions.
 - Moving into a monster performs a melee attack instead of movement.
-- Monsters currently move in 4 directions only.
+- Monsters pursue the player when within their configured sight radius and with a clear line of sight. Ranged monsters fire along the eight grid directions when aligned with the player.
 - Look mode is directional. Choose a direction and it reports the first visible non-floor thing on that line. If nothing is visible, it reports that.
-- Target mode lets you aim the equipped weapon. Confirming fires if the target point is within weapon range.
+- In target mode, choose a direction to fire the equipped ranged weapon. Shots require a direction and a target point within range.
 - Vision is limited by line of sight and the configured sight radius. Walls block sight. Previously seen tiles remain explored.
-- Player passive regeneration restores `1 HP` every `10` turns.
+- Living players recover up to `10 HP` every `20` turns. After the final death, `F9` loads a saved game. In the browser, **New Game** starts a new run.
 - Killing a monster heals the player for half of that monster's `MaxHp`, rounded up.
 
 ## Combat

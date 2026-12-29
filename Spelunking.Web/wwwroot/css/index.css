@@ -10,6 +10,7 @@ body {
 
 .spelunk-shell {
   height: 100vh;
+  height: 100dvh;
   display: grid;
   grid-template-columns: 176px minmax(0, 1fr);
   gap: 12px;
@@ -67,11 +68,13 @@ body {
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(126px, auto);
+  grid-template-rows: minmax(0, 1fr) minmax(112px, auto);
   gap: 10px;
 }
 
 .map-wrap {
+  --tile-size: 14px;
+  --map-padding: 10px;
   position: relative;
   overflow: hidden;
   max-width: 100%;
@@ -86,9 +89,9 @@ body {
 
 .game-map {
   display: grid;
-  grid-template-rows: repeat(30, 14px);
+  grid-auto-rows: var(--tile-size);
   margin: 0;
-  padding: 10px;
+  padding: var(--map-padding);
   background: #000;
   font-family: Consolas, "Courier New", monospace;
   font-size: 14px;
@@ -98,15 +101,15 @@ body {
 
 .map-row {
   display: grid;
-  grid-template-columns: repeat(72, 14px);
-  height: 14px;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--tile-size);
 }
 
 .tile {
   display: inline-grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
+  width: var(--tile-size);
+  height: var(--tile-size);
   color: #c6c1ab;
   background: #000;
 }
@@ -155,6 +158,27 @@ body {
   font-weight: 700;
 }
 
+@keyframes player-hit {
+  0%   { color: #fff;    background: #ff3320; }
+  50%  { color: #ff9080; background: transparent; }
+  100% { color: #fffdf0; background: transparent; }
+}
+
+.player-hit {
+  animation: player-hit 0.4s ease-out forwards;
+}
+
+@keyframes projectile-flash {
+  0%   { color: #fff;    background: #f2d46b; }
+  40%  { color: #f2d46b; background: transparent; }
+  100% { color: #7a6c30; background: transparent; }
+}
+
+.projectile {
+  color: #7a6c30;
+  animation: projectile-flash 0.4s ease-out forwards;
+}
+
 .hidden {
   color: transparent;
 }
@@ -195,41 +219,55 @@ body {
 }
 
 .message-log {
-  min-height: 126px;
-  max-height: 22vh;
+  min-height: 112px;
+  max-height: 18vh;
   border: 1px solid #34362d;
   background: #0d0e0c;
-  padding: 10px 14px 14px;
+  padding: 8px 14px;
   box-sizing: border-box;
   overflow-y: auto;
   scrollbar-gutter: stable;
   color: #c4c0ad;
   font-family: Consolas, "Courier New", monospace;
   font-size: 14px;
-  line-height: 20px;
+  line-height: 16px;
 }
 
 .message-log p {
-  margin: 0 0 4px;
+  margin: 0;
 }
 
-.message-log p:last-child {
-  margin-bottom: 0;
-}
-
-.message-log .danger {
+.game-over {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
   color: #ff6d5d;
+}
+
+.game-over button {
+  padding: 6px 12px;
+  border: 1px solid #f2d46b;
+  background: #252318;
+  color: #f2d46b;
+  font: inherit;
+  cursor: pointer;
 }
 
 @media (max-width: 760px) {
   .spelunk-shell {
     grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .stats-panel {
     display: grid;
     grid-template-columns: auto 1fr;
     gap: 10px 16px;
+    max-height: 35vh;
+    box-sizing: border-box;
+    overflow: auto;
   }
 
   .stats-panel h1,

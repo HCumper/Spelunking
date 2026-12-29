@@ -1,7 +1,6 @@
-(* Browser persistence boundary. This is intentionally thin so localStorage or import/export can be added without touching game rules. *)
+(* Persists the browser session in localStorage. *)
 module Spelunking.Web.Storage
 
-open System
 open Microsoft.JSInterop
 open Spelunk.Model
 
@@ -14,23 +13,16 @@ let configure (js: IJSRuntime) =
     | :? IJSInProcessRuntime as syncRuntime -> runtime <- Some syncRuntime
     | _ -> runtime <- None
 
-let saveGame (state: GameState, history: GameState list) =
+let private storageRuntime () =
     match runtime with
-    | Some js ->
-        let json = Spelunk.Save.serializeSession state history
-        js.Invoke<obj>("localStorage.setItem", storageKey, json) |> ignore
-    | None -> ()
+    | Some js -> js
+    | None -> invalidOp "Browser save storage is unavailable."
+
+let saveGame (state: GameState, history: GameState list) =
+    let js = storageRuntime ()
+    let json = Spelunk.Save.serializeSession state history
+    js.Invoke<obj>("localStorage.setItem", storageKey, json) |> ignore
 
 let tryLoadGame () : (GameState * GameState list) option =
-    match runtime with
-    | Some js ->
-        try
-            let json = js.Invoke<string>("localStorage.getItem", storageKey)
-
-            if String.IsNullOrWhiteSpace json then
-                None
-            else
-                Spelunk.Save.deserializeSession json
-        with _ ->
-            None
-    | None -> None
+    let json = (storageRuntime ()).Invoke<string>("localStorage.getItem", storageKey)
+    if isNull json then None else Spelunk.Save.deserializeSession json

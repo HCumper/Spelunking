@@ -41,8 +41,9 @@ type Actor =
       Speed: int
       Strength: int
       Energy: int
+      VisionRadius: int
       MeleeWeapon: Weapon
-      RangedWeapon: Weapon
+      RangedWeapon: Weapon option
       Glyph: int
       SpeechCue: string option
       Incarnation: int

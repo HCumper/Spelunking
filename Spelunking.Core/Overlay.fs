@@ -42,11 +42,6 @@ let private glyphLabel glyph =
 let private monsterAt point state =
     state.Monsters |> List.tryFind (fun monster -> monster.Position = point)
 
-let private targetInRange target state =
-    let dx = target.X - state.Player.Position.X
-    let dy = target.Y - state.Player.Position.Y
-    max (abs dx) (abs dy) <= state.Player.RangedWeapon.Range
-
 let private describePoint point state =
     if point = state.Player.Position then
         "You. The scavenger."
@@ -88,14 +83,17 @@ let overlayViewModel session =
                         [ describePoint cursor session.State
                           "Choose a direction. Enter looks farther along that line. Esc closes." ] } }
     | TargetMode cursor ->
+        let player = session.State.Player
         let targetText =
-            match monsterAt cursor session.State with
-            | Some monster when targetInRange cursor session.State ->
-                sprintf "%s ready: %s at (%d,%d)." session.State.Player.RangedWeapon.Name monster.Name cursor.X cursor.Y
-            | Some monster ->
-                sprintf "%s is out of range for %s." monster.Name session.State.Player.RangedWeapon.Name
-            | None ->
-                sprintf "Aim %s at (%d,%d)." session.State.Player.RangedWeapon.Name cursor.X cursor.Y
+            match player.RangedWeapon with
+            | None -> "You have no ranged weapon."
+            | Some weapon when cursor = player.Position -> sprintf "%s ready." weapon.Name
+            | Some weapon ->
+                match monsterAt cursor session.State with
+                | Some monster when Spelunk.Simulation.isInWeaponRange player.Position cursor weapon ->
+                    sprintf "%s ready: %s at (%d,%d)." weapon.Name monster.Name cursor.X cursor.Y
+                | Some monster -> sprintf "%s is out of range for %s." monster.Name weapon.Name
+                | None -> sprintf "Aim %s at (%d,%d)." weapon.Name cursor.X cursor.Y
 
         Some
             { Cursor =

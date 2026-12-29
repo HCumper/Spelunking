@@ -2,6 +2,8 @@ module Spelunking.Tests
 
 open System
 open System.IO
+open System.Text.Json
+open System.Text.Json.Nodes
 open FsUnit.Xunit
 open Spelunk.Application
 open Spelunk.Combat
@@ -32,8 +34,9 @@ let private actor id name x y hp maxHp speed strength energy glyph : Actor =
       Speed = speed
       Strength = strength
       Energy = energy
+      VisionRadius = 12
       MeleeWeapon = weapon "Rusty knife" 1 10 None
-      RangedWeapon = weapon "Rusty raygun" 8 20 None
+      RangedWeapon = Some (weapon "Rusty raygun" 8 20 None)
       Glyph = int glyph
       SpeechCue = None
       Incarnation = 0
@@ -42,7 +45,7 @@ let private actor id name x y hp maxHp speed strength energy glyph : Actor =
 let private withWeapons (meleeWeapon: Weapon) (rangedWeapon: Weapon) (actor: Actor) : Actor =
     { actor with
         MeleeWeapon = meleeWeapon
-        RangedWeapon = rangedWeapon }
+        RangedWeapon = Some rangedWeapon }
 
 let private withGlyphCode glyph (actor: Actor) : Actor =
     { actor with Glyph = glyph }
@@ -89,8 +92,21 @@ let private failingLoadServices : Services =
       TryLoadGame = fun () -> raise (Exception("corrupt file"))
       Speak = fun _ -> () }
 
-let private saveFilePath () =
-    Path.Combine(AppContext.BaseDirectory, "Data", "savegame.json")
+let private withSavePaths test =
+    let fixtureRoot = Path.Combine(AppContext.BaseDirectory, $"save-test-{Guid.NewGuid():N}")
+    let profile = Path.Combine(fixtureRoot, "profile")
+    let legacy = Path.Combine(fixtureRoot, "legacy")
+    Directory.CreateDirectory(fixtureRoot) |> ignore
+
+    try
+        test (Path.Combine(profile, "savegame.json")) (Path.Combine(legacy, "savegame.json"))
+    finally
+        for directory in [ profile; legacy ] do
+            if Directory.Exists directory then
+                for file in Directory.EnumerateFiles directory do File.Delete file
+                Directory.Delete directory
+
+        Directory.Delete fixtureRoot
 
 let private assertStateEqual actual expected =
     actual.World |> should equal expected.World
@@ -141,26 +157,167 @@ let ``save and load round-trip game state and history`` () =
                           [ false; false; false; false ] ] }
 
     let prior = { original with TurnCount = 6; Messages = [ "Previous turn." ] }
-    let path = saveFilePath ()
 
-    if File.Exists path then
-        File.Delete path
+    withSavePaths (fun path legacy ->
+        Spelunk.Save.saveGameAt path original [ prior ]
 
-    Spelunk.Save.saveGame original [ prior ]
-
-    match Spelunk.Save.tryLoadGame () with
-    | Some (loadedState, loadedHistory) ->
+        Assert.DoesNotContain("\n", File.ReadAllText(path))
+        let loadedState, loadedHistory = Spelunk.Save.tryLoadGameFrom path legacy |> Option.get
         assertStateEqual loadedState original
         loadedHistory.Length |> should equal 1
-        assertStateEqual loadedHistory.Head prior
-    | None ->
-        failwith "Expected save file to load."
+        assertStateEqual loadedHistory.Head prior)
+
+[<Fact>]
+let ``desktop save loading falls back to legacy only when the per-user save is absent`` () =
+    withSavePaths (fun path legacy ->
+        let previous = state 3 3
+        let current = { previous with TurnCount = 1 }
+
+        Spelunk.Save.tryLoadGameFrom path legacy |> should equal None
+        Spelunk.Save.saveGameAt legacy previous []
+        Assert.True(Spelunk.Save.tryLoadGameFrom path legacy = Some(previous, []))
+        File.Exists path |> should equal false
+
+        Spelunk.Save.saveGameAt path current [ previous ]
+        Assert.True(Spelunk.Save.tryLoadGameFrom path legacy = Some(current, [ previous ]))
+
+        File.WriteAllText(path, "{")
+        Assert.ThrowsAny<JsonException>(fun () -> Spelunk.Save.tryLoadGameFrom path legacy |> ignore) |> ignore)
+
+[<Fact>]
+let ``desktop save replacement leaves the previous save intact if its file is locked`` () =
+    withSavePaths (fun path legacy ->
+        let original = state 3 3
+        let next = { original with TurnCount = 1 }
+        Spelunk.Save.saveGameAt path original []
+
+        if OperatingSystem.IsWindows() then
+            use heldOpen = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+            match Record.Exception(Action(fun () -> Spelunk.Save.saveGameAt path next [ original ])) with
+            | :? IOException
+            | :? UnauthorizedAccessException -> ()
+            | error -> failwithf "Expected a file access error, got %A." error
+
+            Assert.True(Spelunk.Save.tryLoadGameFrom path legacy = Some(original, []))
+            Directory.GetFiles(Path.GetDirectoryName(path)) |> should equal [| path |]
+
+        Spelunk.Save.saveGameAt path next [ original ]
+        Assert.True(Spelunk.Save.tryLoadGameFrom path legacy = Some(next, [ original ]))
+        Directory.GetFiles(Path.GetDirectoryName(path)) |> should equal [| path |])
+
+[<Theory>]
+[<InlineData(1)>]
+[<InlineData(99)>]
+let ``the loader rejects unsupported versions before reading the game state`` version =
+    let json = sprintf """{"Version":%d,"State":"different save layout"}""" version
+    let error = Assert.Throws<InvalidOperationException>(fun () -> Spelunk.Save.deserializeSession json |> ignore)
+    Assert.Contains($"Unsupported save version {version}.", error.Message)
+
+[<Theory>]
+[<InlineData("{}", "missing its version")>]
+[<InlineData("null", "must contain a JSON object")>]
+[<InlineData("{\"Version\":\"5\"}", "must be an integer")>]
+[<InlineData("{\"Version\":5}", "missing its game state")>]
+let ``malformed save envelopes report a load error`` (json: string) (message: string) =
+    let error = Assert.Throws<InvalidOperationException>(fun () -> Spelunk.Save.deserializeSession json |> ignore)
+    Assert.Contains(message, error.Message)
+
+[<Fact>]
+let ``the loader accepts an indented version 2 save with a character glyph`` () =
+    let game = state 3 3
+    let payload = JsonNode.Parse(Spelunk.Save.serializeSession game []).AsObject()
+    payload.Remove("Version") |> ignore
+    payload["version"] <- JsonValue.Create(2)
+
+    let player = (payload["State"]["Player"]).AsObject()
+    player["Glyph"] <- JsonValue.Create("@")
+    for field in [ "VisionRadius"; "Incarnation"; "RegenerationsRemaining" ] do
+        player.Remove(field) |> ignore
+
+    let oldJson = payload.ToJsonString(JsonSerializerOptions(WriteIndented = true))
+    let loaded, history = Spelunk.Save.deserializeSession oldJson |> Option.get
+    assertStateEqual loaded game
+    history |> should be Empty
 
 [<Fact>]
 let ``monster data loads numeric glyph codes`` () =
     let dalek = monsterTemplates () |> List.find (fun monster -> monster.Name = "Dalek")
 
     dalek.Glyph |> should equal 68
+
+[<Fact>]
+let ``a monster with a blank ranged weapon closes distance for melee`` () =
+    let template = monsterTemplates () |> List.find (fun monster -> monster.Name = "Raston Warrior Robot")
+    let robot = Spelunk.Domain.monsterFromTemplate 1 { X = 1; Y = 0 } template
+    let game =
+        { state 10 1 with
+            Player = actor 0 "scavenger" 8 0 100 100 100 100 0 '@'
+            Monsters = [ robot ] }
+
+    let result = runMonsterTurnDetailed game
+
+    robot.RangedWeapon |> should equal None
+    result.State.Monsters.Head.Position |> should equal { X = 6; Y = 0 }
+    result.State.Player.Hp |> should equal 100
+    result.ProjectilePaths |> should be Empty
+
+[<Fact>]
+let ``legacy saves strip fallback guns from melee-only monsters and their rewind snapshots`` () =
+    let dalek =
+        actor 2 "Dalek" 3 1 50 50 50 70 0 'D'
+        |> withWeapons (weapon "Rusty Knife" 1 10 None) (weapon "Exterminator" 6 30 (Some 19))
+
+    let game =
+        { state 4 3 with
+            TurnCount = 1
+            Monsters = [ actor 1 "Raston Warrior Robot" 2 1 40 40 500 40 0 'R'; dalek ] }
+
+    let payload = JsonNode.Parse(Spelunk.Save.serializeSession game [ { game with TurnCount = 0 } ])
+    payload["Version"] <- JsonValue.Create(3)
+
+    for snapshot in payload["State"] :: (payload["History"].AsArray() |> Seq.toList) do
+        for monster in snapshot["Monsters"].AsArray() do
+            monster.AsObject().Remove("VisionRadius") |> ignore
+
+    let loaded, history = Spelunk.Save.deserializeSession (payload.ToJsonString()) |> Option.get
+    let visionByName = monsterTemplates () |> List.map (fun monster -> monster.Name, monster.VisionRadius) |> Map.ofList
+
+    for snapshot in loaded :: history do
+        snapshot.Monsters[0].RangedWeapon |> should equal None
+        snapshot.Monsters[1].RangedWeapon |> should equal dalek.RangedWeapon
+        snapshot.Player.RangedWeapon |> should equal game.Player.RangedWeapon
+        snapshot.Monsters[0].VisionRadius |> should equal visionByName["Raston Warrior Robot"]
+        snapshot.Monsters[1].VisionRadius |> should equal visionByName["Dalek"]
+
+[<Fact>]
+let ``a full map and ten rewind snapshots round-trip with an unequipped monster`` () =
+    let game =
+        { state 400 200 with
+            TurnCount = 10
+            Monsters =
+                [ { actor 1 "Raston Warrior Robot" 2 1 40 40 500 40 0 'R' with
+                      RangedWeapon = None
+                      VisionRadius = 39 } ] }
+
+    game.Map.Tiles[199, 398] <- Wall
+    game.Map.Tiles[199, 399] <- Tardis
+    game.VisibleTiles[199, 399] <- true
+    game.ExploredTiles[199, 398] <- true
+    let history = [ for turn in 9 .. -1 .. 0 -> { game with TurnCount = turn } ]
+
+    let loaded, loadedHistory =
+        Spelunk.Save.serializeSession game history |> Spelunk.Save.deserializeSession |> Option.get
+
+    assertStateEqual loaded game
+    List.iter2 assertStateEqual loadedHistory history
+
+[<Fact>]
+let ``a save with a run longer than its grid is rejected`` () =
+    let payload = JsonNode.Parse(Spelunk.Save.serializeSession (state 3 3) [])
+    payload["State"]["VisibleTilesRle"] <- JsonValue.Create("2147483647:1")
+
+    Assert.Throws<InvalidOperationException>(fun () -> Spelunk.Save.deserializeSession (payload.ToJsonString()) |> ignore)
+    |> ignore
 
 [<Fact>]
 let ``monster melee damage triggers player regeneration and changes glyph`` () =
@@ -239,7 +396,12 @@ let ``run continues through a corridor until a branch appears`` () =
     let nextSession = transition.NextSession.Value
 
     nextSession.State.Player.Position |> should equal { X = 3; Y = 2 }
-    nextSession.History.Length |> should equal 2
+    nextSession.State.TurnCount |> should equal 2
+    nextSession.History |> List.map (fun snapshot -> snapshot.TurnCount) |> should equal [ 1; 0 ]
+
+    let rewound = rewindSession 1 nextSession
+    rewound.State.Player.Position |> should equal { X = 2; Y = 2 }
+    rewound.State.TurnCount |> should equal 1
 
 [<Fact>]
 let ``run stops when a monster becomes visible`` () =
@@ -264,6 +426,74 @@ let ``run stops when a monster becomes visible`` () =
 
     nextSession.State.Player.Position |> should equal { X = 2; Y = 2 }
     nextSession.History.Length |> should equal 1
+
+[<Fact>]
+let ``run forwards projectile and damage events from each step`` () =
+    let startState =
+        { state 5 1 with
+            Player = actor 0 "scavenger" 0 0 100 100 100 100 0 '@'
+            Monsters = [ actor 1 "Dalek" 4 0 100 100 100 100 0 'D' ] }
+        |> computeVisibility
+
+    let transition = applyIntent inertServices (Run(1, 0)) (session startState)
+
+    transition.NextSession.Value.State.Player.Hp |> should equal 50
+    transition.Events
+    |> should equal
+        [ PlaySound PlayerHurt
+          AnimateProjectile [ { X = 3; Y = 0 }; { X = 2; Y = 0 }; { X = 1; Y = 0 } ]
+          PlaySound PlayerHurt
+          AnimateProjectile [ { X = 3; Y = 0 }; { X = 2; Y = 0 } ]
+          PlaySound PlayerHurt ]
+
+[<Fact>]
+let ``running into the Tardis clears projectile paths from the previous world`` () =
+    let dungeon = map 6 1 Floor
+    dungeon.Tiles[0, 3] <- Tardis
+
+    let startState =
+        { state 6 1 with
+            Map = dungeon
+            Player = actor 0 "scavenger" 0 0 100 100 100 100 0 '@'
+            Monsters = [ actor 1 "Dalek" 5 0 100 100 100 100 0 'D' ] }
+        |> computeVisibility
+
+    let transition = applyIntent inertServices (Run(1, 0)) (session startState)
+
+    transition.NextSession.Value.State.World |> should equal 2
+    transition.NextSession.Value.State.Player.Hp |> should equal 60
+    transition.Events |> List.filter (function AnimateProjectile _ -> true | _ -> false) |> should be Empty
+
+[<Fact>]
+let ``a repeated melee hit emits a cue even when passive healing offsets the damage`` () =
+    let startState =
+        { state 3 3 with
+            TurnCount = 18
+            Monsters = [ actor 1 "Dalek" 2 1 100 100 100 100 0 'D' ] }
+
+    let first = applyIntent inertServices (Act Wait) (session startState)
+    let next = applyIntent inertServices (Act Wait) first.NextSession.Value
+
+    next.NextSession.Value.State.Player.Hp |> should equal first.NextSession.Value.State.Player.Hp
+    first.Events |> should equal [ PlaySound PlayerHurt ]
+    next.Events |> should equal [ PlaySound PlayerHurt ]
+
+[<Fact>]
+let ``loading a save keeps one rewind snapshot for a run recorded as one turn`` () =
+    let beforeRun = state 5 3
+    let duringRun = { beforeRun with Player = { beforeRun.Player with Position = { X = 2; Y = 1 } } }
+    let afterRun = { duringRun with TurnCount = 1; Player = { duringRun.Player with Position = { X = 3; Y = 1 } } }
+
+    let loadedState, loadedHistory =
+        Spelunk.Save.serializeSession afterRun [ duringRun; beforeRun ]
+        |> Spelunk.Save.deserializeSession
+        |> Option.get
+
+    let rewound = rewindSession 1 { session loadedState with History = loadedHistory }
+
+    loadedHistory.Length |> should equal 1
+    rewound.State.TurnCount |> should equal 0
+    rewound.State.Player.Position |> should equal beforeRun.Player.Position
 
 [<Fact>]
 let ``rewindSession restores the requested earlier state`` () =
@@ -512,7 +742,7 @@ let ``ranged attack stops at walls and does not hit monsters beyond them`` () =
     let next = update (FireAt { X = 4; Y = 0 }) game
 
     next.Messages.Head |> should equal "Your Rusty raygun blasts the wall."
-    next.Player.RangedWeapon.Ammo |> should equal (Some 2)
+    next.Player.RangedWeapon |> Option.bind (fun equipped -> equipped.Ammo) |> should equal (Some 2)
     next.Monsters.Head.Hp |> should equal 50
 
 [<Fact>]
@@ -527,7 +757,7 @@ let ``ranged attack consumes ammo on hit`` () =
 
     let next = update (FireAt { X = 3; Y = 0 }) game
 
-    next.Player.RangedWeapon.Ammo |> should equal (Some 1)
+    next.Player.RangedWeapon |> Option.bind (fun equipped -> equipped.Ammo) |> should equal (Some 1)
     next.Monsters.Head.Hp |> should equal 50
     next.Messages.Head |> should equal "You shoot the Dalek."
 
@@ -699,6 +929,56 @@ let ``pressing quit while dead exits immediately`` () =
     transition.NextSession |> should equal None
 
 [<Fact>]
+let ``a fatal hit on a healing turn ends gameplay until a save is loaded`` () =
+    let alive =
+        { state 4 3 with
+            TurnCount = 19
+            Player = actor 0 "scavenger" 1 1 10 100 100 100 0 '@'
+            Monsters = [ actor 1 "Dalek" 2 1 10 50 100 100 0 'D' ] }
+
+    let dead = (applyIntent inertServices (Act Wait) (session alive)).NextSession.Value
+    dead.State.Player.Hp |> should equal 0
+    dead.State.TurnCount |> should equal 20
+
+    let intents =
+        [ yield! List.replicate 20 (Act Wait)
+          Act(Move(1, 0))
+          Act(FireAt { X = 2; Y = 1 })
+          Run(0, 1)
+          UseTimeShifter ]
+
+    for intent in intents do
+        let result = applyIntent inertServices intent dead
+        result.NextSession |> should equal (Some dead)
+        result.Events |> should be Empty
+
+    for command in [ Wait; Move(1, 0); FireAt { X = 2; Y = 1 } ] do
+        Spelunk.Domain.update command dead.State |> should equal dead.State
+
+    let reloaded = (applyIntent (testServices alive []) LoadGame dead).NextSession.Value
+    reloaded.State.Player.Hp |> should equal 10
+
+[<Fact>]
+let ``confirming a shot on the player's tile rejects it without advancing the turn`` () =
+    let player =
+        actor 0 "scavenger" 1 1 100 100 100 100 0 '@'
+        |> withWeapons (weapon "Rusty knife" 1 10 None) (weapon "Rusty raygun" 3 20 (Some 2))
+
+    let game =
+        { state 4 3 with
+            Player = player
+            Monsters = [ actor 1 "Dalek" 2 1 50 50 100 100 0 'D' ] }
+
+    let targeting = (applyIntent inertServices OpenTarget (session game)).NextSession.Value
+    let transition = applyIntent inertServices Confirm targeting
+    let next = transition.NextSession.Value
+
+    assertStateEqual next.State { game with Messages = [ "Choose a direction to fire." ] }
+    next.Modal |> should equal NoModal
+    next.History |> should be Empty
+    transition.Events |> should equal [ PlaySound UiClose ]
+
+[<Fact>]
 let ``target mode confirm out of range does not fire`` () =
     let distantMonster = actor 1 "Dalek" 8 1 50 50 50 70 0 'D'
     let targetSession =
@@ -749,6 +1029,73 @@ let ``target mode directional input fires immediately and closes`` () =
         failwith "Directional fire should not exit the game."
 
 [<Fact>]
+let ``a monster detects the player only within its configured vision radius`` () =
+    let monster =
+        { actor 1 "Dalek" 1 1 50 50 100 100 0 'D' with
+            VisionRadius = 2
+            RangedWeapon = Some (weapon "Exterminator" 8 20 (Some 2)) }
+
+    let outside = { state 7 3 with Player = actor 0 "scavenger" 5 1 100 100 100 100 0 '@'; Monsters = [ monster ] }
+    let idle = runMonsterTurnDetailed outside
+    idle.State.Monsters |> should equal [ monster ]
+    idle.ProjectilePaths |> should be Empty
+
+    let inside = { idle.State with Player = { idle.State.Player with Position = { X = 3; Y = 1 } } }
+    let fired = runMonsterTurnDetailed inside
+    fired.State.Player.Hp |> should equal 80
+    fired.ProjectilePaths |> should equal [ [ { X = 2; Y = 1 }; { X = 3; Y = 1 } ] ]
+
+[<Fact>]
+let ``a monster stays idle when a wall blocks its view of the player`` () =
+    let monster =
+        { actor 1 "Dalek" 1 1 50 50 100 100 0 'D' with
+            RangedWeapon = Some (weapon "Exterminator" 8 20 (Some 2)) }
+
+    let game = { state 7 3 with Player = actor 0 "scavenger" 5 1 100 100 100 100 0 '@'; Monsters = [ monster ] }
+    game.Map.Tiles[1, 3] <- Wall
+    let result = runMonsterTurnDetailed game
+
+    result.State.Monsters |> should equal [ monster ]
+    result.ProjectilePaths |> should be Empty
+    result.Notes |> should be Empty
+
+[<Fact>]
+let ``a monster moves toward a visible player off its firing axes`` () =
+    let monster =
+        { actor 1 "Dalek" 1 1 50 50 100 100 0 'D' with
+            RangedWeapon = Some (weapon "Exterminator" 8 20 (Some 2)) }
+
+    let game = { state 9 7 with Player = actor 0 "scavenger" 5 3 100 100 100 100 0 '@'; Monsters = [ monster ] }
+    let result = runMonsterTurnDetailed game
+
+    result.State.Monsters |> should equal [ { monster with Position = { X = 2; Y = 2 } } ]
+    result.ProjectilePaths |> should be Empty
+    result.State.Player.Hp |> should equal 100
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``consecutive hits and a kill each emit a combat cue`` ranged =
+    let target = { X = (if ranged then 4 else 2); Y = 1 }
+    let damage = if ranged then 20 else 10
+    let game =
+        { state 6 3 with
+            Monsters = [ actor 1 "Dalek" target.X target.Y (damage * 3) (damage * 3) 0 70 0 'D' ] }
+
+    let intent = Act (if ranged then FireAt target else Move(1, 0))
+    let perform = applyIntent inertServices intent
+    let first = perform (session game)
+    let second = perform first.NextSession.Value
+    let kill = perform second.NextSession.Value
+    let sounds transition =
+        transition.Events |> List.choose (function PlaySound cue -> Some cue | _ -> None)
+
+    sounds first |> should equal [ AttackHit ]
+    sounds second |> should equal [ AttackHit ]
+    sounds kill |> should equal [ AttackKill ]
+    kill.NextSession.Value.State.Monsters |> should be Empty
+
+[<Fact>]
 let ``monster ranged fire can hit another monster standing in the way`` () =
     let dalek =
         actor 1 "Dalek" 0 0 50 50 100 100 0 'D'
@@ -769,7 +1116,7 @@ let ``monster ranged fire can hit another monster standing in the way`` () =
     let dalekAfter = next.Monsters |> List.find (fun monster -> monster.Id = 1)
 
     next.Monsters |> List.exists (fun monster -> monster.Id = 2) |> should equal false
-    dalekAfter.RangedWeapon.Ammo |> should equal (Some 1)
+    dalekAfter.RangedWeapon |> Option.bind (fun equipped -> equipped.Ammo) |> should equal (Some 1)
     next.Player.Hp |> should equal 100
     next.Messages.Head |> should equal "The Dalek shoots at you and blasts the Cyberman apart."
 

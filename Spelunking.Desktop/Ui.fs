@@ -314,7 +314,7 @@ type MessagesPanel(viewportWidth) =
         |> List.iteri (fun i message -> writeText this 0 i Color.LightGray message)
 
         if session.State.Player.Hp <= 0 then
-            writeText this 0 (height - 1) Color.OrangeRed "You died. Press Q to quit."
+            writeText this 0 (height - 1) Color.OrangeRed "You died. F9 loads a save. Q quits."
 
         this.IsDirty <- true
 
@@ -365,7 +365,7 @@ type OverlayPanelSurface(viewportWidth, viewportHeight) =
 
         this.IsDirty <- true
 
-type RootScreen(screenWidth, screenHeight, tileFont: (IFont * IFont.Sizes) option, textFont: IFont, textFontSize: IFont.Sizes) as this =
+type RootScreen(screenWidth, screenHeight, tileFont: (IFont * IFont.Sizes) option, textFont: IFont, textFontSize: IFont.Sizes, playSound: SoundCue -> unit) as this =
     inherit ScreenObject()
 
     let dividerThickness = 1
@@ -545,7 +545,7 @@ type RootScreen(screenWidth, screenHeight, tileFont: (IFont * IFont.Sizes) optio
 
         transition.Events
         |> List.iter (function
-            | PlaySound _ -> ()
+            | PlaySound cue -> playSound cue
             | SpeakText text -> services.Speak text
             | AnimateProjectile _ -> ())
         

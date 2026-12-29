@@ -3,13 +3,15 @@ module Spelunk.Domain
 open Spelunk.Config
 open Spelunk.Messages
 open Spelunk.Model
+open Spelunk.Output
 open Spelunk.Simulation
 open Spelunk.Visibility
 open Spelunk.World
 
 type DomainUpdateResult =
     { State: GameState
-      ProjectilePaths: Position list list }
+      ProjectilePaths: Position list list
+      Sounds: SoundCue list }
 
 let private weaponFromTemplate (template: WeaponTemplate) =
     { Name = template.Name
@@ -23,7 +25,7 @@ let createMap () =
 let private advanceTurn state =
     let nextTurnCount = state.TurnCount + 1
 
-    if nextTurnCount % 20 = 0 && state.Player.Hp < state.Player.MaxHp then
+    if nextTurnCount % 20 = 0 && state.Player.Hp > 0 && state.Player.Hp < state.Player.MaxHp then
         { state with
             TurnCount = nextTurnCount
             Player = { state.Player with Hp = min state.Player.MaxHp (state.Player.Hp + 10) } }
@@ -60,6 +62,31 @@ let private chooseWeightedMonsterTemplate
                     pick nextWeight tail
 
         pick 0 eligibleTemplates
+
+let monsterFromTemplate id position (template: MonsterTemplate) : Actor =
+    let meleeWeapon =
+        template.MeleeWeapon
+        |> Option.bind weaponTemplateByName
+        |> Option.defaultValue (defaultMeleeWeaponTemplate ())
+        |> weaponFromTemplate
+
+    let rangedWeapon = template.RangedWeapon |> Option.bind weaponTemplateByName |> Option.map weaponFromTemplate
+
+    { Id = id
+      Name = template.Name
+      Position = position
+      Hp = template.MaxHp
+      MaxHp = template.MaxHp
+      Speed = template.Speed
+      Strength = template.Strength
+      Energy = 0
+      VisionRadius = template.VisionRadius
+      MeleeWeapon = meleeWeapon
+      RangedWeapon = rangedWeapon
+      Glyph = template.Glyph
+      SpeechCue = template.SpeechCue
+      Incarnation = 0
+      RegenerationsRemaining = 0 }
 
 let private createWorldState world player messages =
     let map, rooms = createDungeon ()
@@ -101,33 +128,7 @@ let private createWorldState world player messages =
             |> List.indexed
             |> List.choose (fun (index, spawnPoint) ->
                 chooseWeightedMonsterTemplate world templates random
-                |> Option.map (fun (template: MonsterTemplate) ->
-                    let meleeWeapon =
-                        template.MeleeWeapon
-                        |> Option.bind weaponTemplateByName
-                        |> Option.defaultValue (defaultMeleeWeaponTemplate ())
-                        |> weaponFromTemplate
-
-                    let rangedWeapon =
-                        template.RangedWeapon
-                        |> Option.bind weaponTemplateByName
-                        |> Option.defaultValue (defaultRangedWeaponTemplate ())
-                        |> weaponFromTemplate
-
-                    { Id = index + 1
-                      Name = template.Name
-                      Position = spawnPoint
-                      Hp = template.MaxHp
-                      MaxHp = template.MaxHp
-                      Speed = template.Speed
-                      Strength = template.Strength
-                      Energy = 0
-                      MeleeWeapon = meleeWeapon
-                      RangedWeapon = rangedWeapon
-                      Glyph = template.Glyph
-                      SpeechCue = template.SpeechCue
-                      Incarnation = 0
-                      RegenerationsRemaining = 0 }))
+                |> Option.map (monsterFromTemplate (index + 1) spawnPoint))
 
     { World = world
       TurnCount = 0
@@ -157,8 +158,9 @@ let initialState () =
           Speed = 100
           Strength = 100
           Energy = 0
+          VisionRadius = (uiSettings ()).SightRadius
           MeleeWeapon = startingMeleeWeapon
-          RangedWeapon = startingRangedWeapon
+          RangedWeapon = Some startingRangedWeapon
           Glyph = playerGlyphForIncarnation 0
           SpeechCue = None
           Incarnation = 0
@@ -189,18 +191,29 @@ let private combineTurnMessages command (resolved: GameState) (monsterNotes: str
 let updateDetailed command state =
     let resolved = Simulation.updateDetailed command state
 
-    if resolved.State.Map.Tiles[resolved.State.Player.Position.Y, resolved.State.Player.Position.X] = Tardis then
+    if not resolved.AdvancesTurn then
+        { State = resolved.State
+          ProjectilePaths = []
+          Sounds = resolved.Sounds }
+    elif resolved.State.Map.Tiles[resolved.State.Player.Position.Y, resolved.State.Player.Position.X] = Tardis then
         { State = enterTardis resolved.State
-          ProjectilePaths = resolved.ProjectilePaths }
+          ProjectilePaths = resolved.ProjectilePaths
+          Sounds = resolved.Sounds }
     else
         let monsterTurn = runMonsterTurnDetailed resolved.State
+        let before = resolved.State.Player
+        let after = monsterTurn.State.Player
         let combinedState =
             combineTurnMessages command resolved.State monsterTurn.Notes monsterTurn.State
             |> advanceTurn
             |> computeVisibility
 
         { State = combinedState
-          ProjectilePaths = resolved.ProjectilePaths @ monsterTurn.ProjectilePaths }
+          ProjectilePaths = resolved.ProjectilePaths @ monsterTurn.ProjectilePaths
+          Sounds =
+            [ yield! resolved.Sounds
+              if after.Hp < before.Hp || after.Incarnation <> before.Incarnation then
+                  yield PlayerHurt ] }
 
 let update command state =
     (updateDetailed command state).State

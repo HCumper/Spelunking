@@ -4,11 +4,9 @@ module Spelunking.Web.Render
 open Bolero.Html
 open Spelunk.Application
 open Spelunk.Model
+open Spelunk.Output
 open Spelunk.Overlay
 open Spelunking.Web.App
-
-let private viewportWidth = 72
-let private viewportHeight = 30
 
 let private glyphFromCode glyph =
     if glyph >= 32 && glyph <= 126 then
@@ -47,7 +45,7 @@ let private monsterAt position state =
     state.Monsters
     |> List.tryFind (fun monster -> monster.Position = position)
 
-let private cellView session overlay camera screenX screenY =
+let private cellView session overlay camera (projectiles: Set<Position>) playerHurt effectId screenX screenY =
     let worldX = camera.X + screenX
     let worldY = camera.Y + screenY
     let position = { X = worldX; Y = worldY }
@@ -67,11 +65,22 @@ let private cellView session overlay camera screenX screenY =
 
             span { attr.``class`` "tile cursor"; marker }
         | None when position = state.Player.Position ->
-            span { attr.``class`` "tile player"; glyphFromCode state.Player.Glyph }
+            let cls = if playerHurt then "tile player player-hit" else "tile player"
+            span {
+                attr.key (box (screenX, if playerHurt then effectId else 0))
+                attr.``class`` cls
+                glyphFromCode state.Player.Glyph
+            }
         | None ->
             match monsterAt position state with
             | Some monster when state.VisibleTiles[worldY, worldX] ->
                 span { attr.``class`` (monsterClass monster); glyphFromCode monster.Glyph }
+            | None when Set.contains position projectiles ->
+                span {
+                    attr.key (box (screenX, effectId))
+                    attr.``class`` "tile projectile"
+                    "·"
+                }
             | _ when state.VisibleTiles[worldY, worldX] ->
                 let tile = state.Map.Tiles[worldY, worldX]
                 span { attr.``class`` (tileClass tile false); tileGlyph tile }
@@ -106,11 +115,22 @@ let private overlayPanelView overlay =
                 p { line }
         }
 
+let private projectilePositions events =
+    events
+    |> List.choose (function AnimateProjectile path -> Some path | _ -> None)
+    |> List.concat
+    |> Set.ofList
+
+let private playerWasHurt events =
+    events |> List.exists (function PlaySound PlayerHurt -> true | _ -> false)
+
 let view model dispatch =
     let session = model.Session
     let state = session.State
     let camera = model.Camera
     let overlay = overlayViewModel session
+    let projectiles = projectilePositions model.Effects
+    let playerHurt = playerWasHurt model.Effects
 
     div {
         attr.``class`` "spelunk-shell"
@@ -124,6 +144,8 @@ let view model dispatch =
             dl {
                 dt { "World" }
                 dd { string state.World }
+                dt { "Gen" }
+                dd { string (state.Player.Incarnation + 1) }
                 dt { "HP" }
                 dd { $"{state.Player.Hp}/{state.Player.MaxHp}" }
                 dt { "Turn" }
@@ -133,10 +155,10 @@ let view model dispatch =
                 dt { "Mode" }
                 dd { modalName session.Modal }
                 dt { "Weapon" }
-                dd { state.Player.RangedWeapon.Name }
+                dd { state.Player.RangedWeapon |> Option.map (fun weapon -> weapon.Name) |> Option.defaultValue "None" }
                 dt { "Ammo" }
                 dd {
-                    match state.Player.RangedWeapon.Ammo with
+                    match state.Player.RangedWeapon |> Option.bind (fun weapon -> weapon.Ammo) with
                     | Some ammo -> string ammo
                     | None -> "-"
                 }
@@ -163,12 +185,12 @@ let view model dispatch =
                 div {
                     attr.``class`` "game-map"
 
-                    for y in 0 .. viewportHeight - 1 do
+                    for y in 0 .. model.ViewportRows - 1 do
                         div {
                             attr.``class`` "map-row"
 
-                            for x in 0 .. viewportWidth - 1 do
-                                cellView session overlay camera x y
+                            for x in 0 .. model.ViewportColumns - 1 do
+                                cellView session overlay camera projectiles playerHurt model.EffectId x y
                         }
                 }
 
@@ -178,14 +200,19 @@ let view model dispatch =
             div {
                 attr.``class`` "message-log"
 
-                for message in state.Messages |> List.truncate 5 |> List.rev do
+                for message in state.Messages |> List.truncate 6 |> List.rev do
                     p { message }
-
-                if state.Player.Hp <= 0 then
-                    p {
-                        attr.``class`` "danger"
-                        "You died. Press Q to quit."
-                    }
             }
+
+            if state.Player.Hp <= 0 then
+                div {
+                    attr.``class`` "game-over"
+                    span { "You died. Press F9 to load a save." }
+                    button {
+                        attr.``type`` "button"
+                        on.click (fun _ -> dispatch NewGame)
+                        "New Game"
+                    }
+                }
         }
     }

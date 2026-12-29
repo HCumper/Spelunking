@@ -5,6 +5,7 @@ open System.IO
 open SadConsole
 open SadConsole.Configuration
 open Spelunk.Config
+open Spelunk.DesktopServices
 open Spelunk.Ui
 
 let private configureFont (builder: Builder) =
@@ -44,6 +45,7 @@ let private tileFont (host: GameHost) : (IFont * IFont.Sizes) option =
 
 [<EntryPoint>]
 let main _ =
+    use combatAudio = new CombatAudio()
     Settings.WindowTitle <- "Spelunk"
     let window = windowSettings ()
 
@@ -59,7 +61,7 @@ let main _ =
             config.BorderlessWindowedFullscreen <- window.BorderlessWindowedFullscreen)
     let builder =
         builder.SetStartingScreen(fun host ->
-            RootScreen(host.ScreenCellsX, host.ScreenCellsY, tileFont host, host.DefaultFont, host.DefaultFontSize) :> IScreenObject)
+            RootScreen(host.ScreenCellsX, host.ScreenCellsY, tileFont host, host.DefaultFont, host.DefaultFontSize, combatAudio.Play) :> IScreenObject)
     let builder = builder.IsStartingScreenFocused(true)
 
     let configuredBuilder = configureFont builder

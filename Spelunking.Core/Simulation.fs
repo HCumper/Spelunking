@@ -4,10 +4,14 @@ module Spelunk.Simulation
 open Spelunk.Combat
 open Spelunk.Messages
 open Spelunk.Model
+open Spelunk.Output
+open Spelunk.Visibility
 
 type UpdateResult =
     { State: GameState
-      ProjectilePaths: Position list list }
+      ProjectilePaths: Position list list
+      Sounds: SoundCue list
+      AdvancesTurn: bool }
 
 type MonsterTurnResult =
     { State: GameState
@@ -50,6 +54,9 @@ let tryMoveActor map actors actor dx dy =
 
 let private chebyshevDistance a b =
     max (abs (a.X - b.X)) (abs (a.Y - b.Y))
+
+let isInWeaponRange origin target weapon =
+    chebyshevDistance origin target <= weapon.Range
 
 let private lineBetween startPoint endPoint =
     let dx = abs (endPoint.X - startPoint.X)
@@ -134,7 +141,7 @@ let private firstActorBeyondRange shooterId origin range target state =
         && point.Y < state.Map.Height
 
     let rec skipToRange point stepsRemaining =
-        if stepsRemaining <= 0 || (stepX = 0 && stepY = 0) then
+        if stepsRemaining <= 0 then
             point
         else
             let nextPoint =
@@ -161,15 +168,15 @@ let private firstActorBeyondRange shooterId origin range target state =
                 | Some actor -> Some actor
                 | None -> find nextPoint
 
-    skipToRange origin range |> find
+    if origin = target then None else skipToRange origin range |> find
 
 let private withUpdatedRangedWeapon shooterId weapon state =
     if shooterId = state.Player.Id then
-        { state with Player = { state.Player with RangedWeapon = weapon } }
+        { state with Player = { state.Player with RangedWeapon = Some weapon } }
     else
         state.Monsters
         |> List.tryFind (fun monster -> monster.Id = shooterId)
-        |> Option.map (fun monster -> updateMonsterInState { monster with RangedWeapon = weapon } state)
+        |> Option.map (fun monster -> updateMonsterInState { monster with RangedWeapon = Some weapon } state)
         |> Option.defaultValue state
 
 let private tryRegeneratePlayer player =
@@ -192,7 +199,7 @@ let private applyRangedHit shooterId shooterName weapon targetPoint targetActor 
     if targetActor.Id = state.Player.Id then
         match tryRegeneratePlayer wounded with
         | Some regenerated ->
-            { stateWithAmmo with Player = regenerated }, sprintf "%s shoots you and triggers your regeneration." shooterName
+            { stateWithAmmo with Player = regenerated }, sprintf "%s shoots you and triggers your regeneration." shooterName, None
         | None ->
             let message =
                 if wounded.Hp <= 0 then
@@ -200,7 +207,7 @@ let private applyRangedHit shooterId shooterName weapon targetPoint targetActor 
                 else
                     sprintf "%s shoots you." shooterName
 
-            { stateWithAmmo with Player = wounded }, message
+            { stateWithAmmo with Player = wounded }, message, None
     else
         let woundedState =
             if wounded.Hp <= 0 then
@@ -230,14 +237,15 @@ let private applyRangedHit shooterId shooterName weapon targetPoint targetActor 
             else
                 sprintf "%s shoots the %s." shooterName targetActor.Name
 
-        { woundedState with Player = player }, message
+        let sound =
+            if shooterId = state.Player.Id then Some (if wounded.Hp <= 0 then AttackKill else AttackHit) else None
+
+        { woundedState with Player = player }, message, sound
 
 let private tryFire shooterId shooterName origin weapon target state =
     match weapon.Ammo with
     | Some ammo when ammo <= 0 ->
-        state, Some(sprintf "%s is out of ammo." weapon.Name), None
-    | _ when chebyshevDistance origin target > weapon.Range ->
-        state, Some(sprintf "%s cannot reach that far." weapon.Name), None
+        state, sprintf "%s is out of ammo." weapon.Name, None, None
     | _ ->
         let path = projectilePath shooterId origin weapon.Range target state
 
@@ -254,59 +262,59 @@ let private tryFire shooterId shooterName origin weapon target state =
                     | None ->
                         sprintf "%s's %s misses." shooterName weapon.Name
 
-                nextState, Some message, Some path
+                nextState, message, Some path, None
             | point :: tail ->
                 match tileAt currentState.Map point with
                 | Wall ->
                     let nextState = withUpdatedRangedWeapon shooterId (addAmmo weapon -1) currentState
-                    nextState, Some(sprintf "%s's %s blasts the wall." shooterName weapon.Name), Some path
+                    nextState, sprintf "%s's %s blasts the wall." shooterName weapon.Name, Some path, None
                 | _ ->
                     match actorAlongPath shooterId point currentState with
                     | Some targetActor ->
-                        let nextState, message = applyRangedHit shooterId shooterName weapon target targetActor currentState
-                        nextState, Some message, Some path
+                        let nextState, message, sound = applyRangedHit shooterId shooterName weapon target targetActor currentState
+                        nextState, message, Some path, sound
                     | None ->
                         resolve tail currentState
 
         resolve path state
 
+let private withoutTurn state =
+    { State = state; ProjectilePaths = []; Sounds = []; AdvancesTurn = false }
+
+let private takeTurn state projectilePaths sounds =
+    { State = state; ProjectilePaths = projectilePaths; Sounds = sounds; AdvancesTurn = true }
+
 let private tryPlayerFireAt target state =
-    let nextState, message, projectilePath =
-        tryFire
-            state.Player.Id
-            "You"
-            state.Player.Position
-            state.Player.RangedWeapon
-            target
-            state
+    let origin = state.Player.Position
 
-    let stateWithMessage =
-        match message with
-        | Some text when text.StartsWith("You's ") ->
-            addMessage (text.Replace("You's ", "Your ")) nextState
-        | Some text ->
-            addMessage text nextState
-        | None ->
-            nextState
+    match state.Player.RangedWeapon with
+    | None ->
+        addMessage "You have no ranged weapon." state |> withoutTurn
+    | Some _ when origin = target ->
+        addMessage "Choose a direction to fire." state |> withoutTurn
+    | Some weapon when not (isInWeaponRange origin target weapon) ->
+        addMessage (sprintf "%s cannot reach that far." weapon.Name) state |> withoutTurn
+    | Some weapon ->
+        let nextState, message, projectilePath, sound = tryFire state.Player.Id "You" origin weapon target state
+        let text = if message.StartsWith("You's ") then message.Replace("You's ", "Your ") else message
 
-    { State = stateWithMessage
-      ProjectilePaths = projectilePath |> Option.toList }
+        takeTurn (addMessage text nextState) (Option.toList projectilePath) (Option.toList sound)
 
-let private tryMonsterFireAt monster target state =
-    let nextState, message, projectilePath =
+let private tryMonsterFireAt monster weapon target state =
+    let nextState, message, projectilePath, _ =
         tryFire
             monster.Id
             (sprintf "The %s" monster.Name)
             monster.Position
-            monster.RangedWeapon
+            weapon
             target
             state
 
-    nextState, message, (projectilePath |> Option.toList)
+    nextState, Some message, Option.toList projectilePath
 
 let private canUseRangedWeapon weapon origin target =
     weapon.Range > 1
-    && chebyshevDistance origin target <= weapon.Range
+    && isInWeaponRange origin target weapon
     &&
     match weapon.Ammo with
     | Some ammo -> ammo > 0
@@ -316,6 +324,9 @@ let private updateMonster state monster =
     let playerPos = state.Player.Position
     let dx = playerPos.X - monster.Position.X
     let dy = playerPos.Y - monster.Position.Y
+    let radius = int64 (max 0 monster.VisionRadius)
+    let distanceSquared = int64 dx * int64 dx + int64 dy * int64 dy
+    let firingLine = dx = 0 || dy = 0 || abs dx = abs dy
 
     let stepX, stepY =
         compare dx 0, compare dy 0
@@ -331,7 +342,9 @@ let private updateMonster state monster =
         { X = monster.Position.X + stepX
           Y = monster.Position.Y + stepY }
 
-    if destination = playerPos then
+    if distanceSquared > radius * radius || not (hasLineOfSight state.Map monster.Position playerPos) then
+        state, None, []
+    elif destination = playerPos then
         let wounded = attackWithWeapon monster.MeleeWeapon state.Player
 
         match tryRegeneratePlayer wounded with
@@ -339,24 +352,25 @@ let private updateMonster state monster =
             { state with Player = regenerated }, Some(sprintf "The %s hits you and triggers your regeneration." monster.Name), []
         | None ->
             { state with Player = wounded }, Some(sprintf "The %s hits you." monster.Name), []
-    elif canUseRangedWeapon monster.RangedWeapon monster.Position playerPos then
-        let nextState, note, projectilePaths = tryMonsterFireAt monster playerPos state
-        nextState, note, projectilePaths
     else
-        let otherMonsters = state.Monsters |> List.filter (fun current -> current.Id <> monster.Id)
-        let movedMonster =
-            movementOptions
-            |> List.tryPick (fun (candidateX, candidateY) ->
-                match tryMoveActor state.Map otherMonsters monster candidateX candidateY with
-                | Ok moved -> Some moved
-                | Error _ -> None)
+        match monster.RangedWeapon with
+        | Some weapon when firingLine && canUseRangedWeapon weapon monster.Position playerPos ->
+            tryMonsterFireAt monster weapon playerPos state
+        | _ ->
+            let otherMonsters = state.Monsters |> List.filter (fun current -> current.Id <> monster.Id)
+            let movedMonster =
+                movementOptions
+                |> List.tryPick (fun (candidateX, candidateY) ->
+                    match tryMoveActor state.Map otherMonsters monster candidateX candidateY with
+                    | Ok moved -> Some moved
+                    | Error _ -> None)
 
-        match movedMonster with
-        | Some moved ->
-            let monsters = moved :: otherMonsters |> List.sortBy (fun actor -> actor.Id)
-            { state with Monsters = monsters }, None, []
-        | None ->
-            state, None, []
+            match movedMonster with
+            | Some moved ->
+                let monsters = moved :: otherMonsters |> List.sortBy (fun actor -> actor.Id)
+                { state with Monsters = monsters }, None, []
+            | None ->
+                state, None, []
 
 let private runMonsterActions state monster =
     let rec loop currentState currentMonster notes projectilePaths =
@@ -426,8 +440,8 @@ let runMonsterTurn state =
 
 let updateDetailed command state =
     match command with
-    | Wait ->
-        { State = state; ProjectilePaths = [] }
+    | _ when state.Player.Hp <= 0 -> withoutTurn state
+    | Wait -> takeTurn state [] []
     | FireAt target ->
         tryPlayerFireAt target state
     | Move (dx, dy) ->
@@ -460,16 +474,14 @@ let updateDetailed command state =
                 else
                     state.Player
 
-            { State = { state with Player = player; Monsters = monsters } |> addMessage hitMessage
-              ProjectilePaths = [] }
+            let sound = if wounded.Hp <= 0 then AttackKill else AttackHit
+            takeTurn ({ state with Player = player; Monsters = monsters } |> addMessage hitMessage) [] [ sound ]
         | None ->
             match tryMoveActor state.Map state.Monsters state.Player dx dy with
             | Ok movedPlayer ->
-                { State = { state with Player = movedPlayer }
-                  ProjectilePaths = [] }
+                takeTurn { state with Player = movedPlayer } [] []
             | Error message ->
-                { State = addMessage message state
-                  ProjectilePaths = [] }
+                takeTurn (addMessage message state) [] [ TargetReject ]
 
 let update command state =
     (updateDetailed command state).State

@@ -13,9 +13,9 @@
         <Compile Include="Visibility.fs" />
         <Compile Include="World.fs" />
         <Compile Include="Combat.fs" />
+        <Compile Include="Output.fs" />
         <Compile Include="Simulation.fs" />
         <Compile Include="Domain.fs" />
-        <Compile Include="Output.fs" />
         <Compile Include="Services.fs" />
         <Compile Include="Application.fs" />
         <Compile Include="SessionHistory.fs" />
