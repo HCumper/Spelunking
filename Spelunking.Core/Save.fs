@@ -37,6 +37,7 @@ module Dto =
     [<CLIMutable>]
     type SaveGameState =
         { World: int
+          RunSeed: int option
           TurnCount: int
           MapWidth: int
           MapHeight: int
@@ -59,7 +60,7 @@ let private options =
 // Version 2 was the first format with the current world and per-actor weapon layout.
 let private oldestSupportedSaveVersion = 2
 let private optionalRangedWeaponVersion = 4
-let private saveVersion = 5
+let private saveVersion = 6
 let private saveFileName = "savegame.json"
 
 let private monsterTemplatesByName =
@@ -234,6 +235,7 @@ let private mapFromRle (width: int) (height: int) (encoded: string) : Map =
 
 let private stateToSave (state: GameState) : Dto.SaveGameState =
     { World = state.World
+      RunSeed = Some state.RunSeed
       TurnCount = state.TurnCount
       MapWidth = state.Map.Width
       MapHeight = state.Map.Height
@@ -244,7 +246,7 @@ let private stateToSave (state: GameState) : Dto.SaveGameState =
       ExploredTilesRle = gridToRle state.ExploredTiles
       Messages = state.Messages }
 
-let private stateFromSave removeLegacyRangedWeapons (state: Dto.SaveGameState) : GameState =
+let private stateFromSave removeLegacyRangedWeapons runSeed (state: Dto.SaveGameState) : GameState =
     let defaultVisionRadius = (Spelunk.Config.uiSettings ()).SightRadius
     let monsters =
         state.Monsters
@@ -266,6 +268,7 @@ let private stateFromSave removeLegacyRangedWeapons (state: Dto.SaveGameState) :
                 monster)
 
     { World = state.World
+      RunSeed = defaultArg state.RunSeed runSeed
       TurnCount = state.TurnCount
       Map = mapFromRle state.MapWidth state.MapHeight state.TilesRle
       Player = actorFromSave defaultVisionRadius state.Player
@@ -299,6 +302,14 @@ let private readVersion (root: JsonElement) =
         | false, _ -> invalidOp "The save version must be an integer."
     | Some _ -> invalidOp "The save version must be an integer."
 
+let private legacyRunSeed (state: Dto.SaveGameState) =
+    // Give unseeded saves a repeatable seed for future worlds using the recorded map.
+    if String.IsNullOrEmpty state.TilesRle then
+        state.World
+    else
+        state.TilesRle
+        |> Seq.fold (fun seed glyph -> int ((31L * int64 seed + int64 (int glyph)) &&& 0x7fff_ffffL)) state.World
+
 let deserializeSession (json: string) : (GameState * GameState list) option =
     use document = JsonDocument.Parse json
     let root = document.RootElement
@@ -307,7 +318,8 @@ let deserializeSession (json: string) : (GameState * GameState list) option =
     if obj.ReferenceEquals(loaded.State, null) || obj.ReferenceEquals(loaded.History, null) then
         invalidOp "The save is missing its game state or rewind history."
 
-    let restoreState = stateFromSave (version < optionalRangedWeaponVersion)
+    let runSeed = loaded.State.RunSeed |> Option.defaultWith (fun () -> legacyRunSeed loaded.State)
+    let restoreState = stateFromSave (version < optionalRangedWeaponVersion) runSeed
 
     // Older runs could store multiple position snapshots for one turn. Keep the earliest retained snapshot.
     let keepEarlierTurn (state: Dto.SaveGameState) history =

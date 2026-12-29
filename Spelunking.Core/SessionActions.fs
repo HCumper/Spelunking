@@ -181,6 +181,13 @@ let private newlyVisibleMonsterSeen previousState nextState =
     |> visibleMonsterIds
     |> Set.exists (fun monsterId -> not (Set.contains monsterId previouslyVisible))
 
+/// True when a held movement key should stop moving the player until it is pressed again.
+let interruptsHeldMovement (previousSession: Session) (nextSession: Session) events =
+    previousSession.Modal <> NoModal
+    || nextSession.State.World <> previousSession.State.World
+    || List.contains (PlaySound PlayerHurt) events
+    || newlyVisibleMonsterSeen previousSession.State nextSession.State
+
 let private applyRun dx dy (session: Session) =
     let rec moveLoop (currentSession: Session) visited events currentDx currentDy =
         let position = currentSession.State.Player.Position

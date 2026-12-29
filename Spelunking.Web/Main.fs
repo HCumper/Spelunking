@@ -1,6 +1,7 @@
 module Spelunking.Web.Main
 
 open System
+open System.Globalization
 open System.Threading.Tasks
 open Bolero
 open Microsoft.AspNetCore.Components
@@ -11,21 +12,38 @@ open Spelunking.Web
 type MyApp() =
     inherit Component()
 
-    let initialModel, _ = App.init ()
     let mutable disposed = false
+    let mutable seed = None
 
     [<Inject>]
     member val JS: IJSRuntime = Unchecked.defaultof<_> with get, set
 
+    [<Inject>]
+    member val Navigation: NavigationManager = Unchecked.defaultof<_> with get, set
+
     member val private KeyboardReference: DotNetObjectReference<MyApp> option = None with get, set
-    member val private Model = initialModel with get, set
+    member val private Model: App.Model = Unchecked.defaultof<_> with get, set
+
+    override this.OnInitialized() =
+        base.OnInitialized()
+        seed <-
+            Uri(this.Navigation.Uri).Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            |> Array.tryPick (fun argument ->
+                match argument.Split('=', 2) with
+                | [| "seed"; value |] ->
+                    match Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture) with
+                    | true, parsed -> Some parsed
+                    | false, _ -> None
+                | _ -> None)
+
+        this.Model <- App.init seed |> fst
 
     member private this.PlayCombatSound(cue) =
         this.JS.InvokeVoidAsync("spelunk.playCombatSound", (cue = AttackKill)).AsTask() |> ignore
 
     member private this.DispatchMessage(message: App.Message) =
         if not disposed then
-            let nextModel, commands = App.update this.PlayCombatSound message this.Model
+            let nextModel, commands = App.update seed this.PlayCombatSound message this.Model
 
             if not (obj.ReferenceEquals(nextModel, this.Model)) then
                 this.Model <- nextModel

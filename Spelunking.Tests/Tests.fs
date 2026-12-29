@@ -59,6 +59,7 @@ let private state width height =
     let dungeon = map width height Floor
 
     { World = 1
+      RunSeed = 42
       TurnCount = 0
       Map = dungeon
       Player = actor 0 "scavenger" 1 1 100 100 100 100 0 '@'
@@ -110,6 +111,7 @@ let private withSavePaths test =
 
 let private assertStateEqual actual expected =
     actual.World |> should equal expected.World
+    actual.RunSeed |> should equal expected.RunSeed
     actual.TurnCount |> should equal expected.TurnCount
     actual.Map |> should equal expected.Map
     actual.Player |> should equal expected.Player
@@ -229,14 +231,17 @@ let ``the loader accepts an indented version 2 save with a character glyph`` () 
     payload.Remove("Version") |> ignore
     payload["version"] <- JsonValue.Create(2)
 
-    let player = (payload["State"]["Player"]).AsObject()
+    let oldState = payload["State"].AsObject()
+    oldState.Remove("RunSeed") |> ignore
+    let player = oldState["Player"].AsObject()
     player["Glyph"] <- JsonValue.Create("@")
     for field in [ "VisionRadius"; "Incarnation"; "RegenerationsRemaining" ] do
         player.Remove(field) |> ignore
 
     let oldJson = payload.ToJsonString(JsonSerializerOptions(WriteIndented = true))
     let loaded, history = Spelunk.Save.deserializeSession oldJson |> Option.get
-    assertStateEqual loaded game
+    let loadedAgain, _ = Spelunk.Save.deserializeSession oldJson |> Option.get
+    assertStateEqual loaded { game with RunSeed = loadedAgain.RunSeed }
     history |> should be Empty
 
 [<Fact>]
@@ -426,6 +431,38 @@ let ``run stops when a monster becomes visible`` () =
 
     nextSession.State.Player.Position |> should equal { X = 2; Y = 2 }
     nextSession.History.Length |> should equal 1
+
+[<Fact>]
+let ``held movement is interrupted when a monster comes into view but not while it stays visible`` () =
+    let game =
+        { state 40 1 with
+            Player = actor 0 "scavenger" 0 0 100 100 100 100 0 '@'
+            Monsters = [ actor 1 "Dalek" 30 0 100 100 0 100 0 'D' ] }
+        |> computeVisibility
+
+    let before = session game
+    let first = applyIntent inertServices (Run(1, 0)) before
+    let spotted = first.NextSession.Value
+
+    spotted.State.VisibleTiles[0, 30] |> should equal true
+    interruptsHeldMovement before spotted first.Events |> should equal true
+
+    let second = applyIntent inertServices (Act(Move(1, 0))) spotted
+    interruptsHeldMovement spotted second.NextSession.Value second.Events |> should equal false
+
+[<Fact>]
+let ``held movement is interrupted by damage and by a new world`` () =
+    let before = state 5 5 |> session
+    let nextWorld = { before with State = { before.State with World = 2 } }
+
+    interruptsHeldMovement before before [] |> should equal false
+    interruptsHeldMovement before before [ PlaySound PlayerHurt ] |> should equal true
+    interruptsHeldMovement before nextWorld [] |> should equal true
+
+[<Fact>]
+let ``held movement is interrupted after firing from target mode`` () =
+    let before = { session (state 10 1) with Modal = TargetMode { X = 1; Y = 0 } }
+    interruptsHeldMovement before { before with Modal = NoModal } [] |> should equal true
 
 [<Fact>]
 let ``run forwards projectile and damage events from each step`` () =
@@ -839,8 +876,33 @@ let ``moving onto the tardis generates the next world`` () =
     next.Messages.Head |> should equal "The Tardis hurtles through time and space and re-materialized."
 
 [<Fact>]
+let ``a run seed reproduces its map, Tardis, and monster roster`` () =
+    let first = Spelunk.Domain.initialStateWithSeed 42
+    let replay = Spelunk.Domain.initialStateWithSeed 42
+    let different = Spelunk.Domain.initialStateWithSeed 43
+
+    assertStateEqual replay first
+    first.RunSeed |> should equal 42
+    Assert.False(first.Map = different.Map)
+
+[<Fact>]
+let ``saving and rewinding a seeded run reproduces its next world`` () =
+    let before = { state 3 3 with RunSeed = 8675309 }
+    before.Map.Tiles[1, 2] <- Tardis
+
+    let enter = applyIntent inertServices (Act(Move(1, 0)))
+    let next = (enter (session before)).NextSession.Value
+    let loaded, history = Spelunk.Save.serializeSession next.State next.History |> Spelunk.Save.deserializeSession |> Option.get
+    let rewound = rewindSession 1 { session loaded with History = history }
+    let replay = (enter rewound).NextSession.Value
+
+    next.State.World |> should equal 2
+    assertStateEqual rewound.State { before with Messages = rewound.State.Messages }
+    assertStateEqual replay.State next.State
+
+[<Fact>]
 let ``createDungeon places exactly one tardis on a walkable tile`` () =
-    let map, _ = createDungeon ()
+    let map, _ = createDungeon (Random(42))
 
     let tardisTiles =
         [ for y in 0 .. map.Height - 1 do

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <RootNamespace>Spelunking</RootNamespace>
     </PropertyGroup>
 
@@ -23,6 +23,11 @@
         <Compile Include="Input.fs" />
         <Compile Include="Overlay.fs" />
         <Compile Include="Save.fs" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="..\Spelunking.Desktop\Data\Monsters.csv" LogicalName="Spelunking.Data.Monsters.csv" />
+        <EmbeddedResource Include="..\Spelunking.Desktop\Data\Weapons.csv" LogicalName="Spelunking.Data.Weapons.csv" />
     </ItemGroup>
 
 </Project>

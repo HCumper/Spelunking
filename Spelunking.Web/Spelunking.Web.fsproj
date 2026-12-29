@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
     </PropertyGroup>
 
     <ItemGroup>
@@ -15,13 +15,14 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Bolero" Version="0.*" />
-        <PackageReference Include="Bolero.Build" Version="0.*" />
-        <PackageReference Include="Bolero.HotReload" Version="0.*" />
-        <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="8.0.*" />
+        <PackageReference Include="Bolero" Version="0.25.65" />
+        <PackageReference Include="Bolero.Build" Version="0.25.65" />
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.16" />
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.16" PrivateAssets="all" />
     </ItemGroup>
 
     <ItemGroup>
+        <TrimmerRootDescriptor Include="ILLink.Descriptors.xml" />
         <ProjectReference Include="..\Spelunking.Core\Spelunking.Core.fsproj" />
     </ItemGroup>
 

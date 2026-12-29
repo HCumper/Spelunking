@@ -1,5 +1,6 @@
 (* Composes world generation, simulation, and visibility into the game-facing state transitions. *)
 module Spelunk.Domain
+open System
 open Spelunk.Config
 open Spelunk.Messages
 open Spelunk.Model
@@ -20,7 +21,7 @@ let private weaponFromTemplate (template: WeaponTemplate) =
       Ammo = template.Ammo }
 
 let createMap () =
-    createDungeon () |> fst
+    createDungeon Random.Shared |> fst
 
 let private advanceTurn state =
     let nextTurnCount = state.TurnCount + 1
@@ -88,8 +89,11 @@ let monsterFromTemplate id position (template: MonsterTemplate) : Actor =
       Incarnation = 0
       RegenerationsRemaining = 0 }
 
-let private createWorldState world player messages =
-    let map, rooms = createDungeon ()
+let private createWorldState runSeed world player messages =
+    // Derive a separate seed for each world so re-entering it after a rewind produces the same dungeon.
+    let worldSeed = int ((int64 runSeed + int64 world * 1_000_003L) &&& 0x7fff_ffffL)
+    let random = Random(worldSeed)
+    let map, rooms = createDungeon random
     let spawnPoint =
         rooms
         |> List.tryHead
@@ -105,7 +109,6 @@ let private createWorldState world player messages =
     let monsters =
         let templates = monsterTemplates ()
         let spawn = spawnSettings ()
-        let random = System.Random.Shared
 
         if List.isEmpty templates then
             []
@@ -131,6 +134,7 @@ let private createWorldState world player messages =
                 |> Option.map (monsterFromTemplate (index + 1) spawnPoint))
 
     { World = world
+      RunSeed = runSeed
       TurnCount = 0
       Map = map
       Player = { player with Position = spawnPoint; Energy = 0 }
@@ -142,11 +146,12 @@ let private createWorldState world player messages =
 
 let private enterTardis state =
     createWorldState
+        state.RunSeed
         (state.World + 1)
         state.Player
         [ "The Tardis hurtles through time and space and re-materialized." ]
 
-let initialState () =
+let initialStateWithSeed runSeed =
     let startingMeleeWeapon = defaultMeleeWeaponTemplate () |> weaponFromTemplate
     let startingRangedWeapon = defaultRangedWeaponTemplate () |> weaponFromTemplate
     let player =
@@ -168,6 +173,7 @@ let initialState () =
 
     let initial =
         createWorldState
+            runSeed
             1
             player
             []
@@ -176,6 +182,9 @@ let initialState () =
         Messages =
             "Move with WASD or arrow keys. Press Space to wait. Press Q to quit."
             :: initial.Messages }
+
+let initialState () =
+    initialStateWithSeed (Random.Shared.Next())
 
 let private combineTurnMessages command (resolved: GameState) (monsterNotes: string list) (nextState: GameState) =
     match command, resolved.Messages, monsterNotes with

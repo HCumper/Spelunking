@@ -65,6 +65,9 @@
   }
 
   function handleKeyDown(event) {
+    // Leave browser and system shortcuts such as Ctrl+F alone.
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+
     const key = event.key;
     const normalized = key && key.length === 1 ? key.toLowerCase() : key;
     const isDigit = normalized >= "0" && normalized <= "9";

@@ -1,0 +1,26 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main, web]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Restore the solution
+        run: dotnet restore Spelunking.sln
+      - name: Build desktop and web
+        run: dotnet build Spelunking.sln --configuration Release --no-restore -p:UseAppHost=false
+      - name: Run the tests
+        run: dotnet test Spelunking.Tests/Spelunking.Tests.fsproj --configuration Release --no-build --no-restore
+      - name: Publish the web app
+        run: dotnet publish Spelunking.Web/Spelunking.Web.fsproj --configuration Release --no-build --no-restore

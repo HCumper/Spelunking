@@ -36,11 +36,15 @@ Doctor Who-themed dungeon crawler built in F# with SadConsole, with the game log
 
 On Windows, desktop saves are stored at `%LOCALAPPDATA%\Spelunking\savegame.json`. `F9` checks the old `Data/savegame.json` beside the application when the per-user save is absent. The web version saves in the browser's local storage.
 
+## Reproducing a run
+
+The sidebar shows the run seed. Add `?seed=42` to the web URL, or start the desktop game with `dotnet run --project Spelunking.Desktop -- --seed 42`. With the same game build and data, a seed reproduces the rooms, TARDIS and monster spawns in each world. Saves and rewind snapshots carry the seed.
+
 ## Rules Summary
 
 - Movement is grid-based. The player can move in 8 directions.
 - Moving into a monster performs a melee attack instead of movement.
-- Monsters pursue the player when within their configured sight radius and with a clear line of sight. Ranged monsters fire along the eight grid directions when aligned with the player.
+- Monsters move in eight directions. They pursue the player within their configured sight radius and with a clear line of sight. Ranged monsters fire along the eight grid directions when aligned with the player.
 - Look mode is directional. Choose a direction and it reports the first visible non-floor thing on that line. If nothing is visible, it reports that.
 - In target mode, choose a direction to fire the equipped ranged weapon. Shots require a direction and a target point within range.
 - Vision is limited by line of sight and the configured sight radius. Walls block sight. Previously seen tiles remain explored.
@@ -49,9 +53,7 @@ On Windows, desktop saves are stored at `%LOCALAPPDATA%\Spelunking\savegame.json
 
 ## Combat
 
-- Melee damage is based on the attacker's `Strength`.
-- `Strength 1-10` deals `1` damage, `11-20` deals `2`, `21-30` deals `3`, and so on.
-- Weapon attacks use the equipped weapon's `Damage`.
+- Melee and ranged attacks use the equipped weapon's `Damage`, with a minimum of `1` damage per hit.
 - There is currently no armor, dodge, resistance, or damage randomness.
 - A monster's toughness is mostly its `MaxHp`.
 
@@ -59,21 +61,18 @@ On Windows, desktop saves are stored at `%LOCALAPPDATA%\Spelunking\savegame.json
 
 - Speed is an action-rate stat, not tiles-per-turn movement.
 - Each monster gains energy equal to its `Speed` each player turn.
-- `10` energy allows one monster action.
-- One action is either one move or one melee attack.
-- `Speed 10` is the baseline rate: about one action per player turn.
-- `Speed above 10` can produce multiple actions in one player turn.
-- `Speed below 10` means the monster acts less often.
+- A monster spends `100` energy to move, attack in melee, or fire.
+- `Speed 100` gives a monster enough energy to act once per player turn.
+- A higher speed can produce multiple actions per turn. Slower monsters act when they accumulate enough energy.
 - `Speed 0` means the monster never acts unless given stored energy.
 
 ## Compared With Moria
 
 - This game is currently simpler and more deterministic than classic Moria.
-- Melee damage here is driven directly by `Strength`; Moria uses richer attack and equipment rules with more randomness.
-- Ranged attacks here use fixed weapon damage; Moria-style combat usually combines hit chance, launcher/ammo interactions, and randomized damage.
-- Monsters here mostly pursue the player's exact position greedily; Moria has broader creature behavior even though it is still a classic turn-based roguelike.
+- Spelunk uses fixed weapon damage in melee and at range. Moria has more attack modifiers, equipment interactions, and randomness.
+- Spelunk's monsters move directly toward the player when they can see them. Moria gives creatures a wider range of behaviors.
 - Monster toughness here is mostly just `MaxHp`; Moria creatures are differentiated more by combat tables, abilities, and defenses.
-- Speed here is implemented as a simple energy system where `10` energy buys one move or melee attack; Moria's speed model is turn-order based but less directly exposed in those terms.
+- Spelunk spends `100` energy per monster action. Moria also uses speed to determine turn order.
 - This game currently gives passive healing and kill-based healing; that is more forgiving and gamey than Moria's more traditional recovery model.
 
 ## Data Files
@@ -82,6 +81,8 @@ On Windows, desktop saves are stored at `%LOCALAPPDATA%\Spelunking\savegame.json
 - Monsters: [`Spelunking.Desktop/Data/Monsters.csv`](Spelunking.Desktop/Data/Monsters.csv)
 - Weapons: [`Spelunking.Desktop/Data/Weapons.csv`](Spelunking.Desktop/Data/Weapons.csv)
 - Architecture diagram: [`ARCHITECTURE.md`](ARCHITECTURE.md)
+
+The monster and weapon CSVs are the defaults embedded in `Spelunking.Core`, including for the web build. Desktop installations can load overrides from the `Data` folder beside the application.
 
 `Monsters.csv` uses `GlyphCode` for each monster's SadConsole font glyph index. ASCII-compatible values such as `68` still render as familiar letters like `D`, while custom font sheets can use non-ASCII glyph cells.
 

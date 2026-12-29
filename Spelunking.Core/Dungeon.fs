@@ -117,8 +117,7 @@ let private randomRoom (random: Random) config =
       Width = width
       Height = height }
 
-let generate config =
-    let random = Random.Shared
+let generate random config =
     let floors = Array2D.create config.MapHeight config.MapWidth false
 
     let rooms, _ =

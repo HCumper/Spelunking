@@ -107,40 +107,23 @@ let private defaultSettings =
           TileFontSize = Some "Three"
           DefaultFontSize = "Two" } }
 
-let private defaultMonsterRows =
-    [ "Name,MaxHp,GlyphCode,Frequency,MinWorld,MaxWorld,Speed,Strength,Accuracy,VisionRadius,MeleeWeapon,RangedWeapon,Behavior,OnDeathEffect,Unique,Description,SpeechCue"
-      "Cyberman,30,67,70,1,3,50,70,90,80,Rusty Knife,Rusty Raygun,Chaser,,FALSE,Cybernetic infantry that marches forward without hesitation.,Delete. Delete."
-      "Raston Warrior Robot,40,82,20,1,6,500,40,120,100,Light Saber,,Chaser,,FALSE,An impossibly fast killing machine.,None survive."
-      "Dalek,50,68,100,1,10,50,70,110,100,Rusty Knife,Exterminator,Sniper,,FALSE,A hateful war machine sealed inside its armored casing.,Exterminate. exterminate"
-      "Ice Warrior,50,73,50,1,7,50,70,90,80,Lirpa,Revolver,Bruiser,,FALSE,A reptilian armored soldier from Mars.,Hiss."
-      "Yeti,50,89,40,1,4,50,70,70,60,Batleath,,Bruiser,,FALSE,A bulky robotic servant that lumbers straight at intruders.,Roar."
-      "Silurian,50,83,50,1,5,80,50,80,80,Rusty Knife,Revolver,Chaser,,FALSE,A calculating reptile humanoid from Earth's distant past.,Observe."
-      "Sontaran,80,79,30,1,5,30,100,100,70,Lirpa,Rusty Raygun,Bruiser,,FALSE,A clone-bred soldier built entirely for war.,Sontar-Ha."
-      "Auton,40,65,50,1,4,60,60,80,70,Rusty Knife,,Chaser,,FALSE,A faceless plastic killer animated by the Nestene Consciousness.,You will be like us."
-      "Zygon,60,90,35,2,6,50,70,90,80,Rusty Knife,Bullwhip,Chaser,,FALSE,A shape-changing reptilian infiltrator from the lost world of Zygor.,This world can be ours."
-      "Judoon,90,74,25,3,8,40,110,100,90,Batleath,Revolver,Bruiser,,FALSE,A rhinoceros-headed space police trooper in heavy armor.,Judoon platoon upon the moon."
-      "Sea Devil,60,86,30,2,6,70,60,85,85,Rusty Knife,Revolver,Chaser,,FALSE,An amphibious reptile warrior risen from the oceans.,Return to the sea."
-      "Ogron,90,71,25,2,6,40,120,60,60,Batleath,,Bruiser,,FALSE,A brutal alien mercenary used as muscle by more cunning masters.,Grrr."
-      "Draconian,70,75,20,3,7,50,90,95,90,Lirpa,Revolver,Bruiser,,FALSE,A proud reptilian noble from the Draconian Empire.,Honor demands obedience."
-      "Weeping Angel,70,87,15,4,10,200,130,120,110,Light Saber,,Chaser,,FALSE,A quantum-locked predator that closes distance in impossible bursts.,Do not blink."
-      "Slitheen,100,72,15,4,9,40,140,70,75,Batleath,,Bruiser,,FALSE,A massive hunter wearing a stolen human disguise.,Feed me."
-      "Sycorax,80,88,20,3,7,50,100,95,85,Lirpa,Bullwhip,Bruiser,,FALSE,An axe-bearing scavenger warlord from the stars.,Blood control."
-      "Mire,110,77,12,5,10,40,150,100,90,Light Saber,Exterminator,Bruiser,,FALSE,A heavily armored war machine built for conquest.,You are beneath us."
-      "Macra,120,81,10,5,10,30,160,70,65,Batleath,,Bruiser,,FALSE,A giant crab-like horror lurking in the dark passages.,There is no such thing as Macra."
-      "Silence,70,78,18,4,9,80,80,110,95,Rusty Knife,Revolver,Sniper,,FALSE,A suit-clad confessional predator you forget the instant you look away.,Silence will fall."
-      "Master,10000,70,1,8,88,25,70,100,150,Light Saber,Sonic Grenade,Bruiser,,TRUE,The Master," ]
+let private readTable fileName =
+    let path = Path.Combine(AppContext.BaseDirectory, "Data", fileName)
+    let lines =
+        if File.Exists path then
+            File.ReadAllLines path |> Array.toList
+        else
+            let resourceName = "Spelunking.Data." + fileName
+            use stream = typeof<MonsterTemplate>.Assembly.GetManifestResourceStream(resourceName)
+            if isNull stream then
+                invalidOp $"Missing embedded gameplay table: {resourceName}"
 
-let private defaultWeaponRows =
-    [ "Name,Range,Damage,Ammo"
-      "Rusty Knife,1,10,"
-      "Rusty Raygun,8,20,40"
-      "Revolver,4,10,80"
-      "Sonic Grenade,3,50,4"
-      "Exterminator,6,30,100"
-      "Light Saber,1,30,"
-      "Lirpa,1,30,"
-      "Batleath,1,30,"
-      "Bullwhip,2,20,40" ]
+            use reader = new StreamReader(stream)
+            [ while not reader.EndOfStream do yield reader.ReadLine() ]
+
+    lines
+    |> List.map (fun line -> line.Trim())
+    |> List.filter (fun line -> line <> "" && not (line.StartsWith("#")))
 
 let private options =
     let settings = JsonSerializerOptions(PropertyNameCaseInsensitive = true)
@@ -217,14 +200,7 @@ let private parseMonsterCsvLine (line: string) : MonsterTemplate =
 
 let private loadMonsters () : MonsterTemplate list =
     let path = Path.Combine(AppContext.BaseDirectory, "Data", "Monsters.csv")
-
-    let lines =
-        if File.Exists path then
-            File.ReadAllLines path |> Array.toList
-        else
-            defaultMonsterRows
-        |> List.map (fun line -> line.Trim())
-        |> List.filter (fun line -> line <> "" && not (line.StartsWith("#")))
+    let lines = readTable "Monsters.csv"
 
     match lines with
     | [] -> []
@@ -264,14 +240,7 @@ let private parseWeaponCsvLine (line: string) : WeaponTemplate =
 
 let private loadWeapons () : WeaponTemplate list =
     let path = Path.Combine(AppContext.BaseDirectory, "Data", "Weapons.csv")
-
-    let lines =
-        if File.Exists path then
-            File.ReadAllLines path |> Array.toList
-        else
-            defaultWeaponRows
-        |> List.map (fun line -> line.Trim())
-        |> List.filter (fun line -> line <> "" && not (line.StartsWith("#")))
+    let lines = readTable "Weapons.csv"
 
     match lines with
     | [] -> []

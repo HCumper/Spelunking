@@ -144,6 +144,8 @@ let view model dispatch =
             dl {
                 dt { "World" }
                 dd { string state.World }
+                dt { "Seed" }
+                dd { string state.RunSeed }
                 dt { "Gen" }
                 dd { string (state.Player.Incarnation + 1) }
                 dt { "HP" }

@@ -14,7 +14,8 @@ type Model =
       ViewportColumns: int
       ViewportRows: int
       Effects: OutputEvent list
-      EffectId: int }
+      EffectId: int
+      HeldMovementBlocked: bool }
 
 type Message =
     | KeyDown of string
@@ -29,7 +30,8 @@ let private services : Services =
 
 let private maxColumns = 72
 let private maxRows = 30
-let private cameraMargin = 3
+// Keep everything within sight on screen when the viewport is large enough.
+let private cameraMargin = (Spelunk.Config.uiSettings ()).SightRadius
 
 let private focusPosition session =
     match session.Modal with
@@ -62,15 +64,16 @@ let private adjustCamera columns rows camera session =
     { X = clampCameraAxis camera.X focus.X columns session.State.Map.Width
       Y = clampCameraAxis camera.Y focus.Y rows session.State.Map.Height }
 
-let init _ =
-    let session = initialSession ()
+let init seed =
+    let session = initialSession seed
 
     { Session = session
       Camera = adjustCamera maxColumns maxRows { X = 0; Y = 0 } session
       ViewportColumns = maxColumns
       ViewportRows = maxRows
       Effects = []
-      EffectId = 0 },
+      EffectId = 0
+      HeldMovementBlocked = false },
     Cmd.none
 
 let private showEffects playSound events model =
@@ -99,16 +102,17 @@ let private showEffects playSound events model =
 
     nextModel, Cmd.batch [ clear; play ]
 
-let update playSound message model =
+let update seed playSound message model =
     match message with
     | NewGame when model.Session.State.Player.Hp <= 0 ->
-        let session = initialSession ()
+        let session = initialSession seed
 
         { model with
             Session = session
             Camera = adjustCamera model.ViewportColumns model.ViewportRows { X = 0; Y = 0 } session
             Effects = []
-            EffectId = model.EffectId + 1 },
+            EffectId = model.EffectId + 1
+            HeldMovementBlocked = false },
         Cmd.none
     | NewGame ->
         model, Cmd.none
@@ -127,6 +131,9 @@ let update playSound message model =
     | ClearEffects effectId when effectId = model.EffectId ->
         { model with Effects = [] }, Cmd.none
     | ClearEffects _ ->
+        model, Cmd.none
+    | KeyDown key when model.HeldMovementBlocked && model.Session.Modal = NoModal && key.StartsWith("run:") ->
+        // Only a fresh key press, which arrives without the run prefix, may move the player again.
         model, Cmd.none
     | KeyDown key ->
         let isRun = key.StartsWith("run:")
@@ -150,5 +157,6 @@ let update playSound message model =
 
         { model with
             Session = session
-            Camera = adjustCamera model.ViewportColumns model.ViewportRows model.Camera session }
+            Camera = adjustCamera model.ViewportColumns model.ViewportRows model.Camera session
+            HeldMovementBlocked = interruptsHeldMovement model.Session session transition.Events }
         |> showEffects playSound transition.Events

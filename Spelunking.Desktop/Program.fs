@@ -1,6 +1,8 @@
 (* Program entry point that configures SadConsole and launches the root UI screen. *)
 module Spelunk.Program
 
+open System
+open System.Globalization
 open System.IO
 open SadConsole
 open SadConsole.Configuration
@@ -44,7 +46,16 @@ let private tileFont (host: GameHost) : (IFont * IFont.Sizes) option =
     | None -> None
 
 [<EntryPoint>]
-let main _ =
+let main args =
+    let seed =
+        args
+        |> Array.tryFindIndex ((=) "--seed")
+        |> Option.map (fun index ->
+            let value = args |> Array.tryItem (index + 1) |> Option.defaultValue ""
+            match Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture) with
+            | true, parsed -> parsed
+            | false, _ -> invalidArg "--seed" "Use --seed followed by a 32-bit integer.")
+
     use combatAudio = new CombatAudio()
     Settings.WindowTitle <- "Spelunk"
     let window = windowSettings ()
@@ -61,7 +72,7 @@ let main _ =
             config.BorderlessWindowedFullscreen <- window.BorderlessWindowedFullscreen)
     let builder =
         builder.SetStartingScreen(fun host ->
-            RootScreen(host.ScreenCellsX, host.ScreenCellsY, tileFont host, host.DefaultFont, host.DefaultFontSize, combatAudio.Play) :> IScreenObject)
+            RootScreen(host.ScreenCellsX, host.ScreenCellsY, tileFont host, host.DefaultFont, host.DefaultFontSize, combatAudio.Play, seed) :> IScreenObject)
     let builder = builder.IsStartingScreenFocused(true)
 
     let configuredBuilder = configureFont builder

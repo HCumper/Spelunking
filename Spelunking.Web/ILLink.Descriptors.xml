@@ -1,0 +1,6 @@
+<linker>
+    <!-- FSharp.Core refers to this type through the netstandard facade. -->
+    <assembly fullname="netstandard">
+        <type fullname="System.Attribute" preserve="nothing" />
+    </assembly>
+</linker>

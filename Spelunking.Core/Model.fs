@@ -56,6 +56,7 @@ type Map =
 
 type GameState =
     { World: int
+      RunSeed: int
       TurnCount: int
       Map: Map
       Player: Actor

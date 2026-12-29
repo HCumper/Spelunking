@@ -39,8 +39,8 @@ type Transition =
     { NextSession: Session option
       Events: OutputEvent list }
 
-let initialSession () =
-    { State = initialState ()
+let initialSession seed =
+    { State = seed |> Option.map initialStateWithSeed |> Option.defaultWith initialState
       Modal = NoModal
       History = [] }
 

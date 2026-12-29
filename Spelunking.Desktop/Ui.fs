@@ -248,6 +248,8 @@ type StatsPanel(windowHeight) =
         writeText this 2 3 Color.White (sprintf "World %d" session.State.World)
         writeText this 2 5 Color.White (sprintf "HP %d/%d" session.State.Player.Hp session.State.Player.MaxHp)
         writeText this 2 7 Color.LightGray (sprintf "View %d,%d" camera.X camera.Y)
+        writeText this 2 9 Color.LightGray "Seed"
+        writeText this 2 10 Color.LightGray (string session.State.RunSeed)
         writeText this 2 14 Color.LightGray "Look: L"
         writeText this 2 15 Color.LightGray "Target: F"
         writeText this 2 16 Color.LightGray "Inv: I"
@@ -365,7 +367,7 @@ type OverlayPanelSurface(viewportWidth, viewportHeight) =
 
         this.IsDirty <- true
 
-type RootScreen(screenWidth, screenHeight, tileFont: (IFont * IFont.Sizes) option, textFont: IFont, textFontSize: IFont.Sizes, playSound: SoundCue -> unit) as this =
+type RootScreen(screenWidth, screenHeight, tileFont: (IFont * IFont.Sizes) option, textFont: IFont, textFontSize: IFont.Sizes, playSound: SoundCue -> unit, seed: int option) as this =
     inherit ScreenObject()
 
     let dividerThickness = 1
@@ -376,7 +378,7 @@ type RootScreen(screenWidth, screenHeight, tileFont: (IFont * IFont.Sizes) optio
     let panelGapWidth = max 0 panelGap
     let mutable statsPanelWidth = max minStatsWidth statsWidth
     let mutable messagesPanelHeight = max minMessagesHeight logRows
-    let mutable session = initialSession ()
+    let mutable session = initialSession seed
     let mutable camera = { X = 0; Y = 0 }
     let bindings = defaultBindings
     let services = liveServices

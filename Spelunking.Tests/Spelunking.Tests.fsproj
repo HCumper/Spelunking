@@ -26,16 +26,6 @@
           <Link>Appsettings.json</Link>
           <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
-        <Content Include="..\Spelunking.Desktop\Data\Monsters.csv">
-          <Link>Data\Monsters.csv</Link>
-          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-          <TargetPath>Data\Monsters.csv</TargetPath>
-        </Content>
-        <Content Include="..\Spelunking.Desktop\Data\Weapons.csv">
-          <Link>Data\Weapons.csv</Link>
-          <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-          <TargetPath>Data\Weapons.csv</TargetPath>
-        </Content>
     </ItemGroup>
 
 </Project>

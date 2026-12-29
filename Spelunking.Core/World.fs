@@ -1,6 +1,7 @@
-(* Converts generated dungeon layouts into map tiles and exposes room helpers used by spawning and stairs placement. *)
+(* Converts generated dungeon layouts into map tiles and places the TARDIS. *)
 module Spelunk.World
 
+open System
 open Spelunk.Config
 open Spelunk.Dungeon
 open Spelunk.Model
@@ -25,7 +26,7 @@ let private fallbackFloorPoint (layout: Layout) =
     |> Seq.tryHead
     |> Option.defaultValue { X = 1; Y = 1 }
 
-let private randomFloorPoint (layout: Layout) =
+let private randomFloorPoint (random: Random) (layout: Layout) =
     let candidates =
         [| for y in 0 .. layout.Height - 1 do
                for x in 0 .. layout.Width - 1 do
@@ -34,10 +35,10 @@ let private randomFloorPoint (layout: Layout) =
 
     match candidates with
     | [||] -> fallbackFloorPoint layout
-    | points -> points[System.Random.Shared.Next(points.Length)]
+    | points -> points[random.Next(points.Length)]
 
-let createDungeon () =
-    let layout: Layout = generate (dungeonConfig ())
+let createDungeon random =
+    let layout: Layout = generate random (dungeonConfig ())
     let tiles = Array2D.create layout.Height layout.Width Wall
 
     // The generator exposes only a floor mask; world creation turns those cells into concrete tiles.
@@ -47,7 +48,7 @@ let createDungeon () =
                 tiles[y, x] <- Floor
 
     let tardisPoint =
-        randomFloorPoint layout
+        randomFloorPoint random layout
 
     tiles[tardisPoint.Y, tardisPoint.X] <- Tardis
 
