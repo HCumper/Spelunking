@@ -112,22 +112,32 @@ body {
   height: var(--tile-size);
   color: #c6c1ab;
   background: #000;
+  font-weight: 700;
 }
 
 .floor {
-  color: #354641;
+  color: #8fb0a4;
 }
 
 .wall {
-  color: #8d8f86;
+  color: #dcdccb;
 }
 
 .tardis {
   color: #2fb8ff;
 }
 
-.explored {
-  color: #4c514d;
+/* Remembered tiles stay readable but dimmer than what is in sight. */
+.floor.explored {
+  color: #56685f;
+}
+
+.wall.explored {
+  color: #8a8c80;
+}
+
+.tardis.explored {
+  color: #2380b3;
 }
 
 .player {
@@ -136,7 +146,7 @@ body {
 }
 
 .monster {
-  color: #d45b52;
+  color: #ff6f61;
   font-weight: 700;
 }
 
